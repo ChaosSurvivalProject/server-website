@@ -56,7 +56,6 @@ DESCRIPTION_FALLBACK = (
     "黎明誓约与暮夜同盟阵营玩法、1.21.11 生存服版本支持与服务器规则。"
 )
 ASSET_SUBDIR = "doc-image"
-MANIFEST_PATH = BASE_DIR / "data" / "migration-manifest.json"
 
 EXPECTED_WIKI_MD = 19
 EXPECTED_DB_WIKI_ROWS = 19
@@ -187,6 +186,18 @@ FTS_SAMPLE_TERMS = ("进服指南", "黎明誓约", "服务器架构")
 
 def resolve_db(cli_value: Optional[str]) -> Path:
     return Path(cli_value) if cli_value else Path(DB_FILE)
+
+
+def resolve_manifest(args: argparse.Namespace) -> Path:
+    """迁移清单默认写到本次操作所用 DB 的同目录。
+
+    容器内 ANNOUNCEMENT_DB=/app/data/announcements.db，清单随之落到持久化卷
+    /app/data/（而不是镜像内临时的 /app/backend/data/，一次性容器 --rm 后就没了）；
+    影子演练用 --db 指到哪，清单就写到哪。--manifest 可显式覆盖。
+    """
+    if args.manifest:
+        return Path(args.manifest)
+    return resolve_db(args.db).parent / "migration-manifest.json"
 
 
 def _resolve(cli_value: Optional[str], default: Path) -> Path:
@@ -958,7 +969,7 @@ def cmd_apply(args: argparse.Namespace) -> int:
                 },
                 "warnings": warnings,
             }
-            manifest_path = Path(args.manifest) if args.manifest else MANIFEST_PATH
+            manifest_path = resolve_manifest(args)
             manifest_path.parent.mkdir(parents=True, exist_ok=True)
             manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
             print(f"[清单] {manifest_path}")
@@ -1111,7 +1122,7 @@ def cmd_rebuild(args: argparse.Namespace) -> int:
             "index_version": {"before": index_before, "after": index_after},
             "actual_dims": report["dims"],
         }
-        base_manifest = Path(args.manifest) if args.manifest else MANIFEST_PATH
+        base_manifest = resolve_manifest(args)
         manifest_path = base_manifest.with_name(f"{base_manifest.stem}-reembed-{stamp}.json")
         manifest_path.parent.mkdir(parents=True, exist_ok=True)
         manifest_path.write_text(
@@ -1202,7 +1213,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
     db_path = resolve_db(args.db)
     wiki_dir = resolve_wiki_dir(args.wiki_dir)
     asset_dir = resolve_asset_dir(args.asset_dir)
-    manifest_path = Path(args.manifest) if args.manifest else MANIFEST_PATH
+    manifest_path = resolve_manifest(args)
     if not db_path.is_file():
         print(f"!! 数据库不存在：{db_path}")
         return 1
