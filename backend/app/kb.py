@@ -2632,40 +2632,126 @@ async def public_kb_search(
     limit: int = Query(default=10, ge=1, le=50),
     db: AsyncSession = Depends(get_db),
 ):
-    """站内搜索：kb_chunks_fts trigram，与客服同一索引；结果按节点路径回拼 URL。"""
-    match_query = kb_retrieve.build_match_query(q)
-    if not match_query or not fts_available:
-        return _envelope({"items": [], "query": q})
-    rows = (
+    """站内搜索：FTS5 全文检索（与客服同索引）为主 + LIKE 兜底 + 标题召回。
+
+    - 主路 FTS5 trigram MATCH，按 rank 相关度排序；短查询/无命中时降级 LIKE（多关键字 AND）；
+    - 只返回已发布且未软删除的文档（manual 草稿无 node，不会出现在公开搜索）；
+    - 按文档聚合（同一 slug 只回一个最佳命中片段），标题完全匹配 > 标题包含 > 其余；
+    - 返回 keywords 供前端逐条高亮命中的关键词。
+    """
+    query = (q or "").strip()
+    keywords = [k for k in re.split(r"[\s,，、]+", query) if k][:6]
+    if not keywords:
+        return _envelope({"items": [], "query": q, "keywords": []})
+
+    def like_of(s: str) -> str:
+        return "%" + re.sub(r"([%_\\])", r"\\\1", s[:80]) + "%"
+
+    published = "n.id IS NOT NULL AND n.published = 1 AND n.deleted_at IS NULL"
+    cols = "SELECT c.id, c.heading, c.content, d.title, n.slug, n.title "
+    rows = []
+    # 1) 全文检索主路：FTS5 trigram，与客服共享索引
+    match_query = kb_retrieve.build_match_query(query)
+    if match_query and fts_available:
+        rows = (
+            await db.execute(
+                text(
+                    cols
+                    + "FROM kb_chunks_fts f "
+                    + "JOIN kb_chunks c ON c.id = f.rowid "
+                    + "JOIN kb_documents d ON d.id = c.document_id "
+                    + "JOIN kb_nodes n ON n.id = d.node_id "
+                    + "WHERE kb_chunks_fts MATCH :q AND " + published + " "
+                    + "ORDER BY rank LIMIT :k"
+                ),
+                {"q": match_query, "k": limit * 8},
+            )
+        ).all()
+    # 2) LIKE 兜底：短查询（<3 字符，trigram 无法匹配）或 FTS 无命中时，多关键字 AND
+    if not rows:
+        clauses = []
+        params: dict[str, str] = {}
+        for i, kw in enumerate(keywords):
+            p = f"kw{i}"
+            params[p] = like_of(kw)
+            clauses.append(
+                f"(d.title LIKE :{p} ESCAPE '\\' OR n.title LIKE :{p} ESCAPE '\\' "
+                f"OR c.heading LIKE :{p} ESCAPE '\\' OR c.content LIKE :{p} ESCAPE '\\')"
+            )
+        rows = (
+            await db.execute(
+                text(
+                    cols
+                    + "FROM kb_chunks c "
+                    + "JOIN kb_documents d ON d.id = c.document_id "
+                    + "JOIN kb_nodes n ON n.id = d.node_id "
+                    + "WHERE " + published + " AND " + " AND ".join(clauses) + " "
+                    + "ORDER BY n.id, c.id LIMIT :k"
+                ),
+                {**params, "k": limit * 8},
+            )
+        ).all()
+
+    # 按文档聚合：同一 slug 只保留首个命中片段；标题优先用节点标题（与侧栏一致）
+    seen: set[str] = set()
+    items = []
+    for row in rows:
+        slug = row[4] or ""
+        if slug in seen:
+            continue
+        seen.add(slug)
+        snippet = re.sub(r"\s+", " ", row[2] or "").strip()[:240]
+        items.append(
+            {
+                "id": row[0],
+                "heading": row[1] or "",
+                "content": snippet,
+                "title": row[5] or row[3] or "",
+                "url": f"/wiki/{slug}/",
+            }
+        )
+
+    # 3) 标题召回：正文无命中但标题命中的文档补进来（如搜「进服指南」正文只写「进服教程」）
+    title_rows = (
         await db.execute(
             text(
-                "SELECT c.id, c.heading, c.content, d.title, n.slug "
-                "FROM kb_chunks_fts f "
-                "JOIN kb_chunks c ON c.id = f.rowid "
-                "JOIN kb_documents d ON d.id = c.document_id "
-                "LEFT JOIN kb_nodes n ON n.id = d.node_id "
-                "WHERE kb_chunks_fts MATCH :q "
-                "  AND (n.id IS NULL OR (n.published = 1 AND n.deleted_at IS NULL)) "
-                "ORDER BY rank LIMIT :k"
+                "SELECT c.id, c.heading, c.content, d.title, n.slug, n.title "
+                "FROM kb_nodes n "
+                "JOIN kb_documents d ON d.id = n.document_id "
+                "JOIN kb_chunks c ON c.document_id = d.id "
+                "WHERE " + published + " AND n.title LIKE :like ESCAPE '\\' "
+                "ORDER BY n.id, c.id LIMIT :k"
             ),
-            {"q": match_query, "k": limit},
+            {"like": like_of(query), "k": limit * 8},
         )
     ).all()
-    return _envelope(
-        {
-            "items": [
-                {
-                    "id": row[0],
-                    "heading": row[1] or "",
-                    "content": row[2],
-                    "title": row[3],
-                    "url": f"/wiki/{row[4]}/" if row[4] else None,
-                }
-                for row in rows
-            ],
-            "query": q,
-        }
-    )
+    for row in title_rows:
+        slug = row[4] or ""
+        if slug in seen:
+            continue
+        seen.add(slug)
+        snippet = re.sub(r"\s+", " ", row[2] or "").strip()[:240]
+        items.append(
+            {
+                "id": row[0],
+                "heading": row[1] or "",
+                "content": snippet,
+                "title": row[5] or row[3] or "",
+                "url": f"/wiki/{slug}/",
+            }
+        )
+
+    # 二次排序：标题完全匹配 > 标题包含查询词 > 其余
+    needle = query.lower()
+    def relevance(item: dict) -> int:
+        title = (item["title"] or "").lower()
+        if title == needle:
+            return 0
+        if needle in title:
+            return 1
+        return 2
+    items.sort(key=relevance)
+    return _envelope({"items": items[:limit], "query": q, "keywords": keywords})
 
 
 @router.get("/admin/nodes/tree")

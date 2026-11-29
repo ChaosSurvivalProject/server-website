@@ -334,6 +334,33 @@ a:hover{text-decoration:underline}
 .topnav .more-list{position:absolute;right:0;top:100%;z-index:30;display:flex;flex-direction:column;min-width:180px;padding:6px;background:var(--vp-c-bg);border:1px solid var(--vp-c-divider);border-radius:8px;box-shadow:0 6px 20px rgba(0,0,0,.12)}
 .topnav .more-list a{padding:8px 10px;border-radius:6px;color:var(--vp-c-text-2);white-space:nowrap}
 .topnav .more-list a:hover{background:var(--vp-c-bg-alt);text-decoration:none}
+/* 站内搜索（复用 /api/kb/search 的 FTS5 同索引）：PC 弹窗 / 移动全屏 */
+.search-trigger{display:inline-flex;align-items:center;gap:6px;border:0;background:transparent;color:var(--vp-c-text-2);font-size:14px;cursor:pointer;padding:6px 8px;border-radius:6px}
+.search-trigger:hover{color:var(--vp-c-brand-1);background:var(--vp-c-brand-soft)}
+.search-trigger svg{width:17px;height:17px;flex:none}
+.search-overlay{position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.45);display:flex;align-items:flex-start;justify-content:center;padding:12vh 16px 16px}
+.search-overlay[hidden]{display:none}
+.search-dialog{width:min(680px,100%);max-height:76vh;display:flex;flex-direction:column;background:var(--vp-c-bg);border:1px solid var(--vp-c-divider);border-radius:12px;box-shadow:0 16px 48px rgba(0,0,0,.3);overflow:hidden}
+.search-dialog-head{display:flex;align-items:center;justify-content:space-between;padding:16px 18px 10px}
+.search-dialog-head strong{font-size:16px;color:var(--vp-c-brand-1)}
+.search-dialog-close{border:0;background:transparent;color:var(--vp-c-text-2);font-size:22px;line-height:1;cursor:pointer;padding:2px 6px}
+.search-dialog-close:hover{color:var(--vp-c-text-1)}
+.search-dialog-body{padding:0 18px 18px;min-height:0;display:flex;flex-direction:column}
+.search-dialog-body input{width:100%;padding:10px 14px;border:1px solid var(--vp-c-border);border-radius:8px;background:var(--vp-c-bg);color:var(--vp-c-text-1);font-size:15px;outline:none}
+.search-dialog-body input:focus{border-color:var(--vp-c-brand-1);box-shadow:0 0 0 2px var(--vp-c-brand-soft)}
+.search-dialog-body input::placeholder{color:var(--vp-c-text-2)}
+.search-results{margin-top:14px;padding-top:12px;border-top:1px dashed var(--vp-c-divider);min-height:0;overflow-y:auto;overscroll-behavior:contain}
+.search-results[hidden]{display:none}
+.search-item{display:block;padding:10px 4px;border-bottom:1px solid var(--vp-c-divider);color:var(--vp-c-text-1)}
+.search-item:last-child{border-bottom:0}
+.search-item:hover,.search-item:focus{background:var(--vp-c-brand-soft);text-decoration:none}
+.search-item-title{font-weight:600;color:var(--vp-c-brand-1)}
+.search-item-heading{font-size:12px;color:var(--vp-c-text-2);margin-left:6px}
+.search-item-snippet{display:block;font-size:13px;color:var(--vp-c-text-2);line-height:1.5;margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.search-status{padding:14px 4px;text-align:center;color:var(--vp-c-text-2);font-size:13px}
+/* 关键字高亮：结果内黄色强调；跳转后正文命中内容绿色高亮 3s */
+.search-hit{background:var(--vp-c-brand-soft);color:var(--vp-c-brand-1);border-radius:2px;padding:0 2px;font-weight:600}
+.search-flash{background:var(--vp-c-brand-soft);color:var(--vp-c-text-1);border-radius:3px;padding:1px 2px;box-shadow:0 0 0 2px var(--vp-c-brand-soft)}
 .theme-btn,.menu-btn{border:1px solid var(--vp-c-border);background:transparent;color:var(--vp-c-text-1);border-radius:6px;min-width:40px;min-height:40px;cursor:pointer}
 .layout{display:grid;grid-template-columns:260px minmax(0,1fr) 220px;gap:24px;max-width:1280px;margin:0 auto;padding:24px}
 .sidebar{border-right:1px solid var(--vp-c-divider);padding-right:12px;align-self:start;position:sticky;top:80px;max-height:calc(100vh - 104px);overflow-y:auto;overscroll-behavior:contain}
@@ -429,6 +456,14 @@ footer{border-top:1px solid var(--vp-c-divider);padding:16px 20px;text-align:cen
   .nav-list a,.nav-list summary{display:flex;align-items:center;min-height:40px}
   .topnav .nav-item{display:none}
   .topnav .more-menu{display:block}
+  .topbar{gap:8px}
+  .topbar .brand{font-size:15px}
+  .search-trigger span{display:none}
+  .search-trigger{padding:8px}
+  /* 移动端搜索全屏 */
+  .search-overlay{padding:0}
+  .search-dialog{width:100%;max-height:100vh;height:100vh;border:0;border-radius:0;box-shadow:none}
+  .search-dialog-body input{font-size:16px}
 }
 @media (min-width:769px){.menu-btn{display:none}}
 @media (max-width:480px){
@@ -448,6 +483,7 @@ footer{border-top:1px solid var(--vp-c-divider);padding:16px 20px;text-align:cen
 <header class="topbar">
 <button class="menu-btn" type="button" aria-label="目录" onclick="toggleDrawer()">☰</button>
 <a class="brand" href="/wiki/">星穹旅驿 Wiki</a>
+<button class="search-trigger" type="button" aria-label="站内搜索" onclick="wikiSearchOpen()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg><span>搜索</span></button>
 <nav class="topnav">
 <a class="nav-item" href="/wiki/">主页</a>
 <a class="nav-item" href="https://minekuai.com/index/register?inviteCode=lwpnw2K" target="_blank" rel="noopener">麦块联机</a>
@@ -460,6 +496,15 @@ footer{border-top:1px solid var(--vp-c-divider);padding:16px 20px;text-align:cen
 </nav>
 <button class="theme-btn" type="button" aria-label="切换主题" onclick="cycleTheme()">◐</button>
 </header>
+<div class="search-overlay" id="searchOverlay" hidden onclick="if(event.target===this)wikiSearchClose()">
+<div class="search-dialog" role="dialog" aria-modal="true" aria-label="站内搜索">
+<div class="search-dialog-head"><strong>本地搜索</strong><button class="search-dialog-close" type="button" aria-label="关闭搜索" onclick="wikiSearchClose()">×</button></div>
+<div class="search-dialog-body">
+<input type="search" id="wikiSearch" placeholder="搜索文档…" autocomplete="off" aria-label="站内搜索" oninput="wikiSearchInput()" onkeydown="wikiSearchKey(event)">
+<div class="search-results" id="searchResults" hidden></div>
+</div>
+</div>
+</div>
 <div class="layout">
 <aside class="sidebar" id="sidebar"><div class="tree-tools"><button type="button" onclick="toggleTree(false)">全部折叠</button><button type="button" onclick="toggleTree(true)">全部展开</button></div>{{ navHtml }}</aside>
 <div class="drawer-mask" id="drawerMask" onclick="toggleDrawer()"></div>
@@ -484,6 +529,71 @@ function cycleTheme(){var order=['system','light','dark'];var next=order[(order.
 function closeDrawer(){document.getElementById('sidebar').classList.remove('open');document.getElementById('drawerMask').classList.remove('open');}
 function toggleDrawer(){var s=document.getElementById('sidebar');if(s.classList.contains('open')){closeDrawer();}else{s.classList.add('open');document.getElementById('drawerMask').classList.add('open');}}
 function toggleTree(open){document.querySelectorAll('.sidebar details').forEach(function(d){d.open=open;});}
+/* ── 站内搜索：复用 /api/kb/search（与客服同 FTS5 索引）── */
+var WIKI_SEARCH_DEBOUNCE=null, WIKI_SEARCH_ABORT=null;
+function wikiSearchOpen(){var o=document.getElementById('searchOverlay');if(!o)return;o.hidden=false;var i=document.getElementById('wikiSearch');if(i){i.value='';i.focus();}var r=document.getElementById('searchResults');if(r){r.hidden=true;r.innerHTML='';}}
+function wikiSearchClose(){var o=document.getElementById('searchOverlay');if(o)o.hidden=true;if(WIKI_SEARCH_ABORT)WIKI_SEARCH_ABORT.abort();var r=document.getElementById('searchResults');if(r){r.hidden=true;r.innerHTML='';}}
+function wikiSearchClear(){var i=document.getElementById('wikiSearch');if(i){i.value='';i.focus();}var r=document.getElementById('searchResults');if(r){r.hidden=true;r.innerHTML='';}}
+function wikiSearchKey(e){if(e.key==='Escape'){e.preventDefault();wikiSearchClose();}else if(e.key==='Enter'){e.preventDefault();var first=document.querySelector('#searchResults .search-item');if(first)window.location.href=first.getAttribute('href');}else{clearTimeout(WIKI_SEARCH_DEBOUNCE);WIKI_SEARCH_DEBOUNCE=setTimeout(wikiSearchInput,220);}}
+function wikiSearchInput(){clearTimeout(WIKI_SEARCH_DEBOUNCE);var q=(document.getElementById('wikiSearch').value||'').trim();var r=document.getElementById('searchResults');if(!q){r.hidden=true;r.innerHTML='';return;}WIKI_SEARCH_DEBOUNCE=setTimeout(function(){wikiSearchRun(q);},220);}
+function wikiSearchRun(q){
+  var r=document.getElementById('searchResults');if(!r)return;
+  if(WIKI_SEARCH_ABORT)WIKI_SEARCH_ABORT.abort();
+  WIKI_SEARCH_ABORT=new AbortController();
+  r.hidden=false;r.innerHTML='<div class="search-status">搜索中…</div>';
+  fetch('/api/kb/search?q='+encodeURIComponent(q)+'&limit=10',{signal:WIKI_SEARCH_ABORT.signal})
+    .then(function(resp){return resp.json();})
+    .then(function(j){
+      if(j.code!==0)throw new Error(j.message||'搜索失败');
+      var items=(j.data&&j.data.items)||[];
+      var kws=(j.data&&j.data.keywords)||[];
+      if(!items.length){r.innerHTML='<div class="search-status">没有找到相关文档</div>';return;}
+      var esc=function(s){return String(s==null?'':''+s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});};
+      // 高亮命中词：转义后按关键字逐段包裹，避免正则元字符与 XSS
+      var hi=function(s){var out=esc(s);kws.forEach(function(k){if(!k)return;var kk=esc(k);if(!kk)return;var low=out.toLowerCase(),needle=kk.toLowerCase(),from=0,parts=[],p;
+        while((p=low.indexOf(needle,from))>=0){parts.push(out.slice(from,p));parts.push('<mark class="search-hit">'+out.slice(p,p+kk.length)+'</mark>');from=p+kk.length;}
+        if(parts.length){parts.push(out.slice(from));out=parts.join('');}});return out;};
+      r.innerHTML=items.map(function(it){
+        var url=esc(it.url)+(kws.length?'?hl='+encodeURIComponent(kws.join(' ')):'');
+        return '<a class="search-item" href="'+url+'"><span class="search-item-title">'+hi(it.title)+'</span>'+(it.heading?'<span class="search-item-heading">'+hi(it.heading)+'</span>':'')+'<span class="search-item-snippet">'+hi(it.content)+'</span></a>';
+      }).join('');
+    })
+    .catch(function(e){if(e.name==='AbortError')return;r.innerHTML='<div class="search-status">搜索失败，请稍后重试</div>';});
+}
+// 页面加载后：若 URL 带 hl=关键字，定位正文中命中文本并高亮 3s
+(function(){
+  try{
+    var hl=new URLSearchParams(location.search).get('hl');
+    if(!hl)return;
+    var kws=hl.split(/[\s,，、]+/).filter(Boolean).slice(0,6);
+    if(!kws.length)return;
+    var root=document.querySelector('.content');if(!root)return;
+    var walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT,null);
+    var targets=[];var node;
+    while((node=walker.nextNode())){
+      var txt=node.nodeValue||'';
+      if(!kws.some(function(k){return txt.toLowerCase().indexOf(k.toLowerCase())>=0;}))continue;
+      var p=node.parentElement;
+      if(p&&p.closest('script,style,.header-anchor'))continue;
+      targets.push(node);
+    }
+    var firstMark=null;
+    targets.forEach(function(n){
+      var frag=document.createDocumentFragment();var txt=n.nodeValue;var lower=txt.toLowerCase();var i=0,last=0;
+      // 逐个关键字找最早命中位置，合并成区间后切段包裹
+      var cuts=[];
+      kws.forEach(function(k){var p=lower.indexOf(k.toLowerCase());if(p>=0)cuts.push([p,p+k.length]);});
+      cuts.sort(function(a,b){return a[0]-b[0];});
+      var merged=[];
+      cuts.forEach(function(c){if(merged.length&&c[0]<=merged[merged.length-1][1]){merged[merged.length-1][1]=Math.max(merged[merged.length-1][1],c[1]);}else{merged.push([c[0],c[1]]);}});
+      merged.forEach(function(c){frag.appendChild(document.createTextNode(txt.slice(last,c[0])));var mk=document.createElement('mark');mk.className='search-flash';mk.textContent=txt.slice(c[0],c[1]);frag.appendChild(mk);if(!firstMark)firstMark=mk;last=c[1];});
+      frag.appendChild(document.createTextNode(txt.slice(last)));
+      n.parentNode.replaceChild(frag,n);
+    });
+    if(firstMark){firstMark.scrollIntoView({block:'center',behavior:'smooth'});setTimeout(function(){document.querySelectorAll('.search-flash').forEach(function(m){m.replaceWith(document.createTextNode(m.textContent));});},3000);}
+  }catch(e){}
+})();
+document.addEventListener('keydown',function(e){if(e.key==='Escape'){var o=document.getElementById('searchOverlay');if(o&&!o.hidden)wikiSearchClose();}});
 (function(){applyTheme();try{var mq=window.matchMedia('(prefers-color-scheme: dark)');if(mq.addEventListener)mq.addEventListener('change',function(){if(getThemeMode()==='system')applyTheme();});else if(mq.addListener)mq.addListener(function(){if(getThemeMode()==='system')applyTheme();});}catch(e){}})();
 document.querySelectorAll('.sidebar a').forEach(function(a){a.addEventListener('click',function(){closeDrawer();document.querySelectorAll('.sidebar a').forEach(function(x){x.classList.remove('active');});a.classList.add('active');});});
 // 悬浮目录：点击条目后收起，避免展开态遮挡正文
