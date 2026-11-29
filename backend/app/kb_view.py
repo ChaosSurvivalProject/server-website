@@ -17,10 +17,11 @@ import logging
 import re
 import threading
 from collections import OrderedDict
+from pathlib import Path
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Request
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, Response
 from jinja2 import Environment, select_autoescape
 from markupsafe import Markup
 from markdown_it import MarkdownIt
@@ -53,6 +54,8 @@ _DESCRIPTION_FALLBACK_SUFFIX = (
 OG_IMAGE = "https://xqly.xt91tv.shop/og-cover.png"
 # 主题令牌 localStorage 键（与主站 / 旧 VitePress Wiki 同款，首屏同步写入）
 THEME_STORAGE_KEY = "XQ_theme_vars_v2"
+# SSR 前端资源（mermaid / katex / highlight.js）：随镜像 COPY，经 /wiki/assets/ 对外
+ASSET_ROOT = Path(__file__).resolve().parent / "wiki_assets"
 
 MAX_DEPTH = 5          # 递归 CTE 深度上限（§5.3 / §7 风险表）
 CACHE_MAX_ENTRIES = 256
@@ -115,6 +118,47 @@ def _link_open(tokens, idx, options, env):
 
 
 _md.renderer.rules["link_open"] = _link_open
+
+
+# 代码块卡片头（与社区文章页 frontend/src/utils/markdown.js 同款）：
+# 语言标签 + 复制按钮。复制按钮无模板事件，靠脚本事件委托（见模板内 script）。
+_COPY_ICON = (
+    '<svg class="icon-copy" width="14" height="14" viewBox="0 0 24 24" fill="none" '
+    'stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+    '<rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>'
+    '<path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>'
+)
+_CHECK_ICON = (
+    '<svg class="icon-check" width="14" height="14" viewBox="0 0 24 24" fill="none" '
+    'stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+    '<polyline points="20 6 9 17 4 12"></polyline></svg>'
+)
+
+
+def _fence_render(tokens, idx, options, env):
+    """围栏代码块 → 与社区一致的卡片（语言头 + 复制按钮）；mermaid 单独交给前端渲染。"""
+    token = tokens[idx]
+    info = (token.info or "").strip().split()
+    lang = info[0] if info else ""
+    code = token.content
+    if lang.lower() == "mermaid":
+        # 前端 mermaid.run() 读取 <pre class="mermaid"> 的文本内容渲染 SVG
+        return f'<pre class="mermaid">{html.escape(code)}</pre>'
+    label = html.escape(lang or "text", quote=True)
+    escaped = html.escape(code)
+    return (
+        '<div class="code-block">'
+        '<div class="code-header">'
+        f'<span class="code-lang">{label}</span>'
+        '<button type="button" class="code-copy" aria-label="复制代码">'
+        f'{_COPY_ICON}{_CHECK_ICON}</button>'
+        "</div>"
+        f'<pre><code class="language-{label}">{escaped}</code></pre>'
+        "</div>"
+    )
+
+
+_md.renderer.rules["fence"] = _fence_render
 
 
 def _strip_frontmatter(text: str) -> str:
@@ -254,6 +298,7 @@ PAGE_TEMPLATE = """<!DOCTYPE html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{ title }}</title>
+<link rel="stylesheet" href="/wiki/assets/katex/katex.min.css">
 <meta name="description" content="{{ description }}">
 <link rel="canonical" href="{{ canonical }}">
 <meta property="og:type" content="website">
@@ -291,10 +336,16 @@ a:hover{text-decoration:underline}
 .topnav .more-list a:hover{background:var(--vp-c-bg-alt);text-decoration:none}
 .theme-btn,.menu-btn{border:1px solid var(--vp-c-border);background:transparent;color:var(--vp-c-text-1);border-radius:6px;min-width:40px;min-height:40px;cursor:pointer}
 .layout{display:grid;grid-template-columns:260px minmax(0,1fr) 220px;gap:24px;max-width:1280px;margin:0 auto;padding:24px}
-.sidebar{border-right:1px solid var(--vp-c-divider);padding-right:12px}
+.sidebar{border-right:1px solid var(--vp-c-divider);padding-right:12px;align-self:start;position:sticky;top:80px;max-height:calc(100vh - 104px);overflow-y:auto;overscroll-behavior:contain}
+.tree-tools{display:flex;gap:6px;margin:0 0 8px}
+.tree-tools button{flex:1;border:1px solid var(--vp-c-border);background:transparent;color:var(--vp-c-text-2);border-radius:5px;padding:4px 6px;font-size:12px;cursor:pointer}
+.tree-tools button:hover{color:var(--vp-c-brand-1);border-color:var(--vp-c-brand-1)}
 .nav-list{list-style:none;margin:0;padding-left:14px}
 .sidebar>.nav-list{padding-left:0}
-.nav-list summary{cursor:pointer;font-weight:600;padding:4px 0;color:var(--vp-c-text-1)}
+.nav-list summary{cursor:pointer;font-weight:600;padding:4px 0;color:var(--vp-c-text-1);list-style:none}
+.nav-list summary::-webkit-details-marker{display:none}
+.nav-list summary::before{content:'▾';display:inline-block;margin-right:5px;color:var(--vp-c-text-2);font-size:11px;transition:transform .15s}
+.nav-list details:not([open])>summary::before{transform:rotate(-90deg)}
 .nav-list li{margin:4px 0}
 .nav-list a{display:block;padding:4px 6px;border-radius:6px;color:var(--vp-c-text-2);overflow-wrap:anywhere}
 .nav-list a.active{background:var(--vp-c-brand-soft);color:var(--vp-c-brand-1)}
@@ -305,15 +356,58 @@ a:hover{text-decoration:underline}
 .content table{display:block;max-width:100%;overflow-x:auto;border-collapse:collapse}
 .content th,.content td{border:1px solid var(--vp-c-border);padding:6px 10px}
 .content .header-anchor{opacity:.45;margin-left:.3em}
+/* 锚点跳转留出 sticky topbar + 悬浮目录的空间，标题不被遮挡 */
+.content :is(h1,h2,h3,h4,h5,h6){scroll-margin-top:120px}
+/* 代码块卡片（与社区文章页同款：语言头 + 复制按钮）*/
+.content .code-block{margin:15px 0;border:1px solid var(--vp-c-border);border-radius:8px;overflow:hidden;background:var(--vp-c-bg-alt)}
+.content .code-header{display:flex;justify-content:space-between;align-items:center;padding:6px 12px;background:var(--vp-c-bg-alt);border-bottom:1px solid var(--vp-c-border)}
+.content .code-lang{font-size:12px;font-weight:600;color:var(--vp-c-text-2);letter-spacing:.4px;text-transform:uppercase}
+.content .code-copy{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;color:var(--vp-c-text-2);background:transparent;border:1px solid var(--vp-c-border);border-radius:5px;cursor:pointer;transition:background-color .2s,color .2s}
+.content .code-copy:hover{background:var(--vp-c-brand-soft);color:var(--vp-c-brand-1)}
+.content .code-copy .icon-check{display:none}
+.content .code-copy.copied{color:var(--vp-c-brand-1);background:var(--vp-c-brand-soft)}
+.content .code-copy.copied .icon-copy{display:none}
+.content .code-copy.copied .icon-check{display:block}
+.content .code-block pre{margin:0;padding:12px 14px;background:transparent;border-radius:0;overflow-x:auto}
+.content .code-block code{font-family:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;font-size:13.5px;line-height:1.55;background:none}
+/* hljs 语法着色：亮/暗两套色值走 CSS 变量，随 html.dark 即时切换 */
+:root{--hljs-keyword:#d73a49;--hljs-title:#6f42c1;--hljs-attr:#005cc5;--hljs-string:#032f62;--hljs-built:#e36209;--hljs-comment:#6a737d;--hljs-name:#22863a;--hljs-number:#005cc5;--hljs-section:#005cc5;--hljs-addition:#22863a;--hljs-deletion:#b31d28}
+html.dark{--hljs-keyword:#ff7b72;--hljs-title:#d2a8ff;--hljs-attr:#79c0ff;--hljs-string:#a5d6ff;--hljs-built:#ffa657;--hljs-comment:#8b949e;--hljs-name:#7ee787;--hljs-number:#79c0ff;--hljs-section:#79c0ff;--hljs-addition:#7ee787;--hljs-deletion:#ff7b72}
+.hljs-keyword,.hljs-doctag,.hljs-template-tag,.hljs-template-variable,.hljs-type,.hljs-variable.language_{color:var(--hljs-keyword)}
+.hljs-title,.hljs-title.class_,.hljs-title.class_.inherited__,.hljs-title.function_{color:var(--hljs-title)}
+.hljs-attr,.hljs-attribute,.hljs-literal,.hljs-meta,.hljs-number,.hljs-operator,.hljs-variable,.hljs-selector-attr,.hljs-selector-class,.hljs-selector-id{color:var(--hljs-attr)}
+.hljs-regexp,.hljs-string,.hljs-meta .hljs-string{color:var(--hljs-string)}
+.hljs-built_in,.hljs-symbol{color:var(--hljs-built)}
+.hljs-comment,.hljs-code,.hljs-formula,.hljs-subst{color:var(--hljs-comment)}
+.hljs-name,.hljs-quote,.hljs-selector-tag,.hljs-selector-pseudo{color:var(--hljs-name)}
+.hljs-section{color:var(--hljs-section);font-weight:700}
+.hljs-bullet{color:var(--hljs-comment)}
+.hljs-emphasis{font-style:italic}
+.hljs-strong{font-weight:700}
+.hljs-addition{color:var(--hljs-addition);background:transparent}
+.hljs-deletion{color:var(--hljs-deletion);background:transparent}
+/* mermaid 图：渲染后 svg 居中，暗色下反色由 mermaid 主题控制 */
+.content pre.mermaid{background:transparent;border:none;padding:8px 0;text-align:center;overflow-x:auto}
+.content .mermaid svg{max-width:100%;height:auto}
+/* KaTeX 公式：块级公式允许横向滚动，避免窄屏溢出 */
+.content .katex-display{overflow-x:auto;overflow-y:hidden;padding:4px 0}
 .custom-block{border-left:4px solid var(--vp-c-brand-1);background:var(--vp-c-brand-soft);padding:8px 14px;border-radius:6px;margin:12px 0}
 .custom-block.warning{border-color:var(--vp-c-warning);background:var(--vp-c-warning-soft)}
 .custom-block.danger{border-color:var(--vp-c-danger);background:var(--vp-c-danger-soft)}
 .custom-block-title{font-weight:700;margin:0 0 4px}
-.toc{font-size:14px;border-left:1px solid var(--vp-c-divider);padding-left:12px;align-self:start;position:sticky;top:80px}
+/* 目录排版：PC 与移动共用同一套（灰字、无圆点、子级竖线缩进），不做两套观感 */
+.toc,.toc-mobile{font-size:14px}
+.toc{border-left:1px solid var(--vp-c-divider);padding-left:12px;align-self:start;position:sticky;top:80px}
 .toc-title{font-weight:700;margin-bottom:6px}
-.toc ul{list-style:none;margin:0;padding-left:0}
-.toc li{margin:4px 0}
-.toc a{color:var(--vp-c-text-2)}
+.toc details>summary{cursor:pointer;list-style:none;font-weight:700;color:var(--vp-c-text-1);margin-bottom:6px}
+.toc details>summary::-webkit-details-marker{display:none}
+.toc details>summary::before{content:'▾';display:inline-block;margin-right:6px;color:var(--vp-c-text-2);transition:transform .15s}
+.toc details:not([open])>summary::before{transform:rotate(-90deg)}
+.toc ul,.toc-mobile ul{list-style:none;margin:0;padding-left:0}
+.toc ul ul,.toc-mobile ul ul{padding-left:12px;border-left:1px solid var(--vp-c-divider);margin-left:4px}
+.toc li,.toc-mobile li{margin:4px 0}
+.toc a,.toc-mobile a{color:var(--vp-c-text-2)}
+.toc a:hover,.toc-mobile a:hover{color:var(--vp-c-brand-1)}
 .toc-mobile{display:none}
 .drawer-mask{display:none}
 footer{border-top:1px solid var(--vp-c-divider);padding:16px 20px;text-align:center;color:var(--vp-c-text-2);font-size:13px}
@@ -324,7 +418,14 @@ footer{border-top:1px solid var(--vp-c-divider);padding:16px 20px;text-align:cen
   .drawer-mask.open{display:block;position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:30}
   .menu-btn{display:block}
   .toc{display:none}
-  .toc-mobile{display:block;margin-bottom:16px;border:1px solid var(--vp-c-divider);border-radius:6px;padding:8px 12px}
+  /* 悬浮目录：沿用 PC 面板排版，收起态仅一条细栏，展开才占高度 */
+  .toc-mobile{display:block;position:sticky;top:61px;z-index:15;margin:0 0 14px;padding:0;border:1px solid var(--vp-c-divider);border-radius:8px;background:var(--vp-c-bg);overflow:hidden}
+  .toc-mobile>summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:6px;min-height:44px;padding:8px 12px;font-weight:700;color:var(--vp-c-text-1)}
+  .toc-mobile>summary::-webkit-details-marker{display:none}
+  .toc-mobile>summary::before{content:'☰';color:var(--vp-c-brand-1);font-size:13px}
+  .toc-mobile>summary::after{content:'▾';margin-left:auto;color:var(--vp-c-text-2);font-size:11px;transition:transform .15s}
+  .toc-mobile:not([open])>summary::after{transform:rotate(-90deg)}
+  .toc-mobile[open]>ul{max-height:min(48vh,360px);overflow-y:auto;-webkit-overflow-scrolling:touch;padding:2px 12px 10px;border-top:1px solid var(--vp-c-divider)}
   .nav-list a,.nav-list summary{display:flex;align-items:center;min-height:40px}
   .topnav .nav-item{display:none}
   .topnav .more-menu{display:block}
@@ -339,7 +440,7 @@ footer{border-top:1px solid var(--vp-c-divider);padding:16px 20px;text-align:cen
   .topnav .more-list a{display:flex;align-items:center;min-height:44px;padding:0 12px}
   .sidebar{padding-top:64px}
   .nav-list a,.nav-list summary{min-height:44px}
-  .toc-mobile summary{min-height:44px;display:flex;align-items:center}
+  .toc-mobile>summary{min-height:44px}
 }
 </style>
 </head>
@@ -349,20 +450,18 @@ footer{border-top:1px solid var(--vp-c-divider);padding:16px 20px;text-align:cen
 <a class="brand" href="/wiki/">星穹旅驿 Wiki</a>
 <nav class="topnav">
 <a class="nav-item" href="/wiki/">主页</a>
-<a class="nav-item" href="https://www.ilanzou.com/s/f6FnIguj" target="_blank" rel="noopener">资源下载（网盘）</a>
-<a class="nav-item" href="https://simpfun.cn/auth?type=register&code=303249736" target="_blank" rel="noopener">简幻欢</a>
 <a class="nav-item" href="https://minekuai.com/index/register?inviteCode=lwpnw2K" target="_blank" rel="noopener">麦块联机</a>
+<a class="nav-item" href="/">返回官网</a>
 <details class="more-menu"><summary>更多</summary><div class="more-list">
 <a href="/wiki/">主页</a>
-<a href="https://www.ilanzou.com/s/f6FnIguj" target="_blank" rel="noopener">资源下载（网盘）</a>
-<a href="https://simpfun.cn/auth?type=register&code=303249736" target="_blank" rel="noopener">简幻欢</a>
 <a href="https://minekuai.com/index/register?inviteCode=lwpnw2K" target="_blank" rel="noopener">麦块联机</a>
+<a href="/">返回官网</a>
 </div></details>
 </nav>
 <button class="theme-btn" type="button" aria-label="切换主题" onclick="cycleTheme()">◐</button>
 </header>
 <div class="layout">
-<aside class="sidebar" id="sidebar">{{ navHtml }}</aside>
+<aside class="sidebar" id="sidebar"><div class="tree-tools"><button type="button" onclick="toggleTree(false)">全部折叠</button><button type="button" onclick="toggleTree(true)">全部展开</button></div>{{ navHtml }}</aside>
 <div class="drawer-mask" id="drawerMask" onclick="toggleDrawer()"></div>
 <main class="main">
 {{ tocMobileHtml }}
@@ -371,6 +470,10 @@ footer{border-top:1px solid var(--vp-c-divider);padding:16px 20px;text-align:cen
 <aside class="toc">{{ tocHtml }}</aside>
 </div>
 <footer>联系邮箱: <a href="mailto:3896301937@qq.com">3896301937@qq.com</a><br>© 2025-2026 星穹旅驿 Minecraft 服务器 | 本服务器与Mojang及Microsoft无关</footer>
+<script src="/wiki/assets/highlight/highlight.min.js"></script>
+<script src="/wiki/assets/katex/katex.min.js"></script>
+<script src="/wiki/assets/katex/auto-render.min.js"></script>
+<script src="/wiki/assets/mermaid/mermaid.min.js"></script>
 <script>
 var THEME_MODE_KEY='{{ themeModeKey }}';
 var THEME_LABEL={system:'跟随系统',light:'浅色',dark:'深色'};
@@ -380,9 +483,54 @@ function applyTheme(){var m=getThemeMode();var d=(m==='dark')||(m==='system'&&wi
 function cycleTheme(){var order=['system','light','dark'];var next=order[(order.indexOf(getThemeMode())+1)%3];try{localStorage.setItem(THEME_MODE_KEY,next);}catch(e){}applyTheme();}
 function closeDrawer(){document.getElementById('sidebar').classList.remove('open');document.getElementById('drawerMask').classList.remove('open');}
 function toggleDrawer(){var s=document.getElementById('sidebar');if(s.classList.contains('open')){closeDrawer();}else{s.classList.add('open');document.getElementById('drawerMask').classList.add('open');}}
+function toggleTree(open){document.querySelectorAll('.sidebar details').forEach(function(d){d.open=open;});}
 (function(){applyTheme();try{var mq=window.matchMedia('(prefers-color-scheme: dark)');if(mq.addEventListener)mq.addEventListener('change',function(){if(getThemeMode()==='system')applyTheme();});else if(mq.addListener)mq.addListener(function(){if(getThemeMode()==='system')applyTheme();});}catch(e){}})();
 document.querySelectorAll('.sidebar a').forEach(function(a){a.addEventListener('click',function(){closeDrawer();document.querySelectorAll('.sidebar a').forEach(function(x){x.classList.remove('active');});a.classList.add('active');});});
+// 悬浮目录：点击条目后收起，避免展开态遮挡正文
+document.querySelectorAll('.toc-mobile a').forEach(function(a){a.addEventListener('click',function(){var d=a.closest('.toc-mobile');if(d)d.open=false;});});
 (function(){var s=document.getElementById('sidebar'),x=0,y=0,tracking=false;s.addEventListener('touchstart',function(e){var t=e.touches[0];if(!t)return;x=t.clientX;y=t.clientY;tracking=true;},{passive:true});s.addEventListener('touchend',function(e){if(!tracking)return;tracking=false;var t=e.changedTouches[0];if(!t)return;var dx=t.clientX-x,dy=t.clientY-y;if(dx<-60&&Math.abs(dx)>Math.abs(dy))closeDrawer();},{passive:true});})();
+
+/* ── 代码高亮 / KaTeX / Mermaid / 代码复制 ── */
+(function(){
+  // 1) highlight.js：对卡片代码块着色（language-xxx 类名由服务端生成）
+  try{if(window.hljs){document.querySelectorAll('.code-block pre code').forEach(function(el){hljs.highlightElement(el);});}}catch(e){}
+  // 2) KaTeX 公式：$$...$$ 块级 / $...$ 行内
+  try{if(window.renderMathInElement){renderMathInElement(document.body,{
+    delimiters:[{left:'$$',right:'$$',display:true},{left:'$',right:'$',display:false}],
+    ignoredTags:['script','noscript','style','textarea','pre','code']
+  });}}catch(e){}
+  // 3) Mermaid：按当前主题初始化并渲染（暗色主题切图配色）
+  var mermaidEls=Array.prototype.slice.call(document.querySelectorAll('pre.mermaid'));
+  // 首次渲染前保存原始源码：mermaid 会把 <pre> 内容替换成 SVG，主题切换重渲染必须先还原源码
+  mermaidEls.forEach(function(el){el.setAttribute('data-mmd-src',el.textContent);});
+  function mermaidTheme(){return document.documentElement.classList.contains('dark')?'dark':'default';}
+  function renderMermaid(){
+    if(!window.mermaid||!mermaidEls.length)return;
+    try{
+      mermaid.initialize({startOnLoad:false,theme:mermaidTheme(),securityLevel:'strict'});
+      mermaidEls.forEach(function(el){
+        el.removeAttribute('data-processed');
+        el.textContent=el.getAttribute('data-mmd-src')||'';
+      });
+      mermaid.run({nodes:mermaidEls});
+    }catch(e){}
+  }
+  renderMermaid();
+  window.__mwMermaid=renderMermaid;
+  // 4) 代码复制：事件委托，命中 .code-copy 复制同卡片 <code> 文本
+  var copyTimer=null;
+  document.addEventListener('click',function(e){
+    var btn=e.target&&e.target.closest?e.target.closest('.code-copy'):null;
+    if(!btn)return;
+    var block=btn.closest('.code-block');var code=block&&block.querySelector('code');
+    var text=code?code.textContent:'';
+    function ok(){btn.classList.add('copied');clearTimeout(copyTimer);copyTimer=setTimeout(function(){btn.classList.remove('copied');},1500);}
+    if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(text).then(ok).catch(function(){legacy();});}else{legacy();}
+    function legacy(){var ta=document.createElement('textarea');ta.value=text;ta.style.position='fixed';ta.style.opacity='0';document.body.appendChild(ta);ta.select();try{document.execCommand('copy');ok();}catch(err){}document.body.removeChild(ta);}
+  });
+})();
+// 主题切换后重渲染 mermaid（图配色跟随深/浅）
+(function(){var apply=window.applyTheme;window.applyTheme=function(){apply();if(window.__mwMermaid)window.__mwMermaid();};})();
 </script>
 </body>
 </html>
@@ -497,17 +645,45 @@ def _nav_html(nodes: list[dict], current_id: Optional[int] = None) -> str:
 
 
 def _toc_html(toc: list[dict], *, mobile: bool = False) -> str:
+    """按标题层级渲染嵌套目录；level 跳跃时按最小层级归一化，保证缩进有意义。"""
     if not toc:
         return ""
-    items = "".join(
-        f'<li><a href="#{html.escape(t["anchor"], quote=True)}">'
-        f'{html.escape(t["title"])}</a></li>'
-        for t in toc
-    )
-    body = f"<ul>{items}</ul>"
+    base = min(t["level"] for t in toc)
+    nodes: list[dict] = []
+    stack: list[dict] = []
+    for item in toc:
+        level = max(1, min(item["level"] - base + 1, 6))
+        node = {
+            "level": level,
+            "anchor": html.escape(item["anchor"], quote=True),
+            "title": html.escape(item["title"]),
+            "children": [],
+        }
+        while stack and stack[-1]["level"] >= level:
+            stack.pop()
+        if stack:
+            stack[-1]["children"].append(node)
+        else:
+            nodes.append(node)
+        stack.append(node)
+
+    def render(items: list[dict]) -> str:
+        if not items:
+            return ""
+        parts = ["<ul>"]
+        for n in items:
+            parts.append(f'<li><a href="#{n["anchor"]}">{n["title"]}</a>')
+            if n["children"]:
+                parts.append(render(n["children"]))
+            parts.append("</li>")
+        parts.append("</ul>")
+        return "".join(parts)
+
+    body = render(nodes)
     if mobile:
         return f'<details class="toc-mobile"><summary>本页目录</summary>{body}</details>'
-    return f'<div class="toc-title">本页目录</div>{body}'
+    # PC 目录可折叠：默认展开，点击标题折叠/展开
+    return f'<details open><summary>本页目录</summary>{body}</details>'
 
 
 # ── 页面缓存 ──────────────────────────────────────────────────────
@@ -600,6 +776,16 @@ async def wiki_home(request: Request, db: AsyncSession = Depends(get_db)):
     )
     _cache_set(cache_key, rendered)
     return HTMLResponse(rendered)
+
+
+@router.get("/assets/{asset_path:path}")
+async def wiki_asset(asset_path: str):
+    """SSR 前端资源（mermaid / katex / highlight.js），随镜像发布，走 /wiki/assets/。"""
+    target = (ASSET_ROOT / asset_path).resolve()
+    # 防目录穿越：必须仍在 ASSET_ROOT 内
+    if ASSET_ROOT.resolve() not in target.parents or not target.is_file():
+        return Response(status_code=404)
+    return FileResponse(str(target))
 
 
 @router.get("/{path:path}", response_class=HTMLResponse)
