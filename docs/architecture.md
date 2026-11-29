@@ -40,7 +40,6 @@ server-website/
 │   │   ├── resource_center.py   # 资源中心：/api/resources/* + /download/asset/{id}（公开只读 / 管理员 / 下载 302 跳转）
 │   │   ├── pydantic_models.py   # 资源中心请求模型（camelCase 别名）
 │   │   └── forum_core.py        # 社区论坛轻量核心（纯 SQLAlchemy，供 CLI 复用：RECYCLE_DAYS / purge_due / cascade_delete_article）
-│   ├── kb_sync.py               # wiki → 知识库 同步脚本（CLI，按 MD5 增量）
 │   ├── staff_expire.py          # 员工名片到期检查脚本（CLI，镜像内 cron 每日一次）
 │   ├── forum_purge.py           # 论坛回收站超期清理脚本（CLI，镜像内 cron 每日一次 + 启动兜底）
 │   ├── run.py                   # uvicorn 启动脚本
@@ -51,14 +50,7 @@ server-website/
 │   ├── requirements.txt
 │   └── data/                    # SQLite 数据库文件（gitignore；含密钥的 .env 亦已 gitignore）
 ├── docker-compose.yml           # 根编排：xqly-website-backend + xqly-website-web（统一前端，见 docs/deployment.md）
-├── web/                         # 统一前端镜像：web/Dockerfile（三前端多阶段构建）+ web/nginx.conf（路由）
-├── wiki/                        # VitePress 文档站
-│   ├── .vitepress/config.mts    # 站点配置（base: /wiki）
-│   ├── for-new/                 # 萌新指南（进服教程、玩家条例、FAQ）
-│   ├── management/              # 服务器管理（管理员条例）
-│   ├── develop/                 # 服务器建设（发展路线、Issues）
-│   ├── index.md                 # 首页（hero 布局）
-│   └── package.json
+├── web/                         # 统一前端镜像：web/Dockerfile（两前端多阶段构建）+ web/nginx.conf（路由；/wiki/ 反代后端 SSR）
 ├── admin-frontend/              # 后台管理前端（pure-admin-thin，部署在 /admin/）
 │   ├── src/
 │   │   ├── api/                 # 接口封装（announcement / server / user / factionBeta / kb / staff / resourceCenter / routes）

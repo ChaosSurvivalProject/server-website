@@ -1,6 +1,6 @@
-# 前端配置 / Wiki / 文档归档规约
+# 前端配置 / /wiki/ 可视化 / 文档归档规约
 
-> 本文汇总 [AGENTS.md](../../AGENTS.md)「前端配置规约」「Wiki 规约」「文档归档口径」三个小节的完整原文（2026-11-07 文档重构时下沉，内容未改动）；硬性禁区速览见 AGENTS.md 对应小节。文中 `代码样式` 的路径均相对仓库根目录。
+> 本文汇总 [AGENTS.md](../../AGENTS.md)「前端配置规约」「/wiki/ 可视化规约」「文档归档口径」三个小节的完整原文（2026-11-07 文档重构时下沉，内容未改动）；硬性禁区速览见 AGENTS.md 对应小节。文中 `代码样式` 的路径均相对仓库根目录。
 
 ## 前端配置规约
 
@@ -10,11 +10,11 @@
 - 环境变量是构建期静态替换，改 `.env*` 后需重启 dev server / 重新 build 才生效。
 - 模板中引用的静态图片必须先 `import` 再绑定 `:src`（如 `Home.vue` 的 `bbs-*.png`、`video-bg.jpg`）；**禁止直接写 `/src/...` 绝对路径**——Vite build 不会打包该路径，生产环境会 404（dev 下看不出来）。
 
-## Wiki 规约
+## /wiki/ 可视化规约
 
-- VitePress `base: '/wiki'` + `cleanUrls: true`。站内链接写相对路径（VitePress 自动加 base）；**外链必须带协议**（`http(s)://`），否则会被加上 `/wiki` 前缀。
-- 内容分三大分区，新增页面放对应分区并在 `.vitepress/config.mts` 侧边栏登记：`for-new/`（萌新指南）、`management/`（服务器管理）、`develop/`（服务器建设）。
-- 站点外链域名（2026-10-03 起）：官网为 `https://xqly.xt91tv.shop`（HTTPS 标准 443，明文 HTTP 已禁；旧部署的 `:23333` 非标端口已随换服务器废弃）。wiki 内指向官网的外链（hero「访问官网」按钮、阵营文档申请入口等）统一写此地址，不要再写死 IP。
+- `/wiki/` 由后端 `kb_view.py` 按知识库文档树 SSR 直出完整 HTML（非 SPA），新增 / 更新文档即时上线，服务端不重启；无 VitePress 构建期产物，nginx 侧仅 `proxy_pass` 到后端。
+- 站点 URL / canonical / OG / description / FAQPage JSON-LD 沿用旧链接口径，站内链接 `/xxx/` 改写为 `/wiki/xxx/`，图片走 `/doc-image/`；两份 nginx 配置的 `/wiki/` 规则必须一致。
+- 站点外链域名（2026-10-03 起）：官网为 `https://xqly.xt91tv.shop`（HTTPS 标准 443，明文 HTTP 已禁；旧部署的 `:23333` 非标端口已随换服务器废弃）。正文内指向官网的外链统一写此地址，不要再写死 IP。
 
 ## 文档归档口径
 

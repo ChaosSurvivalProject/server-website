@@ -113,23 +113,23 @@
 
 ## 知识库 / 智能客服（P0）
 
-官网内置基于 wiki 文档的知识库智能客服：向量 + FTS5 trigram 混合检索、SSE 流式回答、思考过程与来源引用展示，答不了时引导进 QQ 群。设计规格见 `docs/智能客服/智能客服P0落地方案.md`。
+官网内置基于知识库（Wiki 为其用户侧可视化）的智能客服：向量 + FTS5 trigram 混合检索、SSE 流式回答、思考过程与来源引用展示，答不了时引导进 QQ 群。设计规格见 `docs/智能客服/智能客服P0落地方案.md`。
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
 | GET | `/api/kb/info` | 客服元信息（`enabled` / `title` / `greeting` / `faq` / `model`；未配置 API Key 时 `enabled:false`，前端不渲染悬浮球） |
 | POST | `/api/kb/chat` | **SSE 流式问答**（body: `{message, history?}`；`text/event-stream`，**两个不走 `{code, message, data}` 包络的接口之一**，另一个是 `/api/messages/stream`；帧协议见下方） |
-| GET | `/api/kb/admin/documents` | 文档分页列表（**需管理员**；参数: page, pageSize, sourceType 可选；返回每条 `docType` 与 `originalFilename`） |
+| GET | `/api/kb/admin/documents` | 文档分页列表（**需管理员**；参数: page, pageSize；返回每条 `docType` 与 `originalFilename`；日常管理走 `/api/kb/admin/nodes`） |
 | GET | `/api/kb/admin/documents/{id}` | 文档详情（**需管理员**；属性面板按 `documentId` 读取完整字段，FLPR-75） |
 | POST | `/api/kb/admin/documents` | 手动新增知识（**需管理员**；body: `{title, content}`，同步切片 + Embedding；`docType=markdown`） |
 | POST | `/api/kb/admin/documents/upload` | 上传文档（**需管理员**；`multipart/form-data`，`file` 必填 + `title` 可选；支持 PDF / DOCX / PPTX / MD / TXT，后缀+魔数校验、单文件 ≤ `KB_UPLOAD_MAX_MB`(默认 20MB)；解析成 Markdown 入 manual 库并返回文档对象） |
-| GET | `/api/kb/admin/documents/{id}/download` | 下载上传原件（**需管理员**；按 id 关联，`Content-Disposition` 带原始文件名；`wiki` 来源或未上传原件返回 400/404） |
-| DELETE | `/api/kb/admin/documents/{id}` | 删除文档（**需管理员**；`wiki` 来源返回 400，提示走同步脚本；同时清理上传原件） |
+| GET | `/api/kb/admin/documents/{id}/download` | 下载上传原件（**需管理员**；按 id 关联，`Content-Disposition` 带原始文件名；归属文档树的文档请删节点；无原件返回 404） |
+| DELETE | `/api/kb/admin/documents/{id}` | 删除独立文档（**需管理员**；归属文档树的文档返回 400，请在文档树删除节点；同时清理上传原件） |
 | GET | `/api/kb/admin/documents/{id}/chunks` | 切片预览（**需管理员**） |
-| POST | `/api/kb/admin/documents/{id}/reindex` | 重建（**需管理员**；幂等：wiki 来源读源文件整篇重建，manual 来源重嵌入现有切片） |
+| POST | `/api/kb/admin/documents/{id}/reindex` | 重建（**需管理员**；幂等：有 `content_md` 时整篇重建，否则重嵌入现有切片） |
 | GET | `/api/kb/admin/stats` | 统计（**需管理员**；文档数 / 切片数 / 索引版本 / 维度一致性 / 总字符数） |
 
-### 知识库文档树与 SSR 展示（FLPR-71，P0 影子验证）
+### 知识库文档树与 SSR 展示
 
 本期只有一个知识库「默认知识库」：`kb_nodes` 单树，**无 `kb_id`、无知识库切换/多库隔离**。层级与正文分表——树操作只写 `kb_nodes`，零 Embedding；只有回收站恢复从 `content_md` 重新摄入。设计见 `docs/知识库/wiki与知识库打通改造方案.md` §5.3/§5.4/§5.7/§5.8。
 
@@ -203,20 +203,9 @@ data: [DONE]                 ← 一定发（try/finally 保证）
 - 错误输入 / 限流 / 未开放等流前错误返回标准 HTTP 状态码 + `detail`；流中错误发 `{"error":...}` 帧（header 已发出无法改状态码）。
 - 限流（进程内滑动窗口，`=0` 关闭）：单 IP 每小时 `KB_RATE_LIMIT_PER_HOUR`（默认 20）+ 全局每分钟 `KB_RATE_LIMIT_GLOBAL_PER_MIN`（默认 5）+ 单 IP 并发 1；输入上限 `KB_MAX_INPUT_CHARS`（默认 300 字）超出 400。
 - 多轮对话由**客户端**携带 `history` 数组（服务端只取最后 `KB_MAX_HISTORY` 条），服务端无状态、不落库。
-- **wiki 是知识库单一数据源**：`source_type='wiki'` 的文档由同步脚本维护，后台只读；手动新增 / 文档上传为 `manual` 来源。上传的 `doc_type` 由后缀推导（pdf / docx / markdown / txt），手工粘贴与存量行缺省 `markdown`；原始文件落 `KB_UPLOAD_DIR/kb/YYYYMM/` 并记 `original_path` / `original_filename`，与入库 Markdown 分开存放，删除文档时一并清理。
-
-知识库同步脚本 `backend/kb_sync.py`（在服务器上执行，按文件 MD5 增量）：
-
-```bash
-cd backend
-python3 kb_sync.py --check           # 只看变更，不写库
-python3 kb_sync.py --all             # 全量同步（MD5 判重，未变更零成本跳过）
-python3 kb_sync.py --incremental     # 增量同步（wiki 改动后执行，可挂 crontab）
-python3 kb_sync.py --list            # 列出库内文档与切片数
-# 可选参数：--no-prune 不删除已消失的文件；--force 模型/维度不一致时强制写入
-```
-
-同步会自增 `kb_settings.index_version`，**服务端下次对话自动重建内存索引，无需重启**（设计点，勿改成"重启生效"）。服务与脚本可同时运行（双侧均已开 WAL + busy_timeout，不会 `database is locked`）。
+- **知识库是唯一数据源；Wiki 是其用户侧可视化**：正文统一在后台文档树录入，更新即生效；`/wiki/` 由后端 `kb_view.py` SSR 直出。上传的 `doc_type` 由后缀推导（pdf / docx / markdown / txt），手工粘贴与存量行缺省 `markdown`；原始文件落 `KB_UPLOAD_DIR/kb/YYYYMM/` 并记 `original_path` / `original_filename`，与入库 Markdown 分开存放，删除文档时一并清理。
+- `source_type` / `source_path` 仅为兼容旧镜像回退而保留的 DB 列，**不再对外读写**；后台 API 不再提供「来源」筛选参数。
+- 每次摄入或删除自增 `kb_settings.index_version`，服务端下次对话自动重建内存索引，**无需重启**（设计点，勿改成"重启生效"）。
 
 知识库配置（`backend/.env`，**已 gitignore，含 API Key 勿提交**）：总开关 `KB_ENABLED`；对话模型 `KB_CHAT_BASE_URL` / `KB_CHAT_API_KEY` / `KB_CHAT_MODEL`（OpenAI 兼容）+ 思考强度缺省 `KB_CHAT_REASONING_EFFORT`（`off\|low\|high\|max`，默认 `high`=中；后台「智能客服 → 客服设置」可覆盖、即时生效）+ 可选 `KB_CHAT_EXTRA_BODY`（厂商私有参数原样 merge）；Embedding `KB_EMBED_BASE_URL` / `KB_EMBED_API_KEY` / `KB_EMBED_MODEL` / `KB_EMBED_DIM`；检索 `KB_TOP_K` / `KB_MIN_SCORE` / `KB_MAX_CHUNKS` 等；文案 `KB_TITLE` / `KB_GREETING` / `KB_FALLBACK_HINT`；文档上传 `KB_UPLOAD_DIR`（默认 `backend/data/kb_uploads`，已 gitignore）/ `KB_UPLOAD_MAX_MB`（单文件上限，默认 20）。改 `.env` 需重启后端生效（思考强度后台改则无需重启）。启动自检：密钥缺失 → 客服自动关闭（`/kb/info` 返回 `enabled:false`，`/kb/chat` 503）；库内向量维度/模型与配置不一致 → 关闭向量检索降级为仅 FTS，`/kb/admin/stats` 标记"需重建索引"。
 
@@ -243,7 +232,7 @@ python3 kb_sync.py --list            # 列出库内文档与切片数
 - **身份码**：12 位全小写（`23456789abcdefghijkmnpqrstuvwxyz`，去掉易混的 `0 1 l o`），`secrets` 安全随机 + 查重重试；对外任何公开响应都不下发完整码（页面正文只显示后四位 `••••xxxx`）。
 - **二维码**：后端 `qrcode` 库生成，纠错 M、留白 4 模块、`box_size=10`（410×410px）；**禁止硬编码 `version=`**（49 字节 URL 实测 v4 / 33×33，由库自动选版）；URL 只含域名 + 路径 + 随机码，无隐私字段。
 - 头像复用 `POST /api/announcement/upload/image` 上传接口（png/jpg/gif/webp、≤5MB）。
-- 到期检查脚本（仿 `kb_sync.py`，可挂 crontab）：
+- 到期检查脚本（镜像内 cron 任务，见 `backend/crontab`）：
 
 ```bash
 cd backend

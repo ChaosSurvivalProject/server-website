@@ -37,12 +37,7 @@ services:
       - TZ=Asia/Shanghai
       # 富文本图片上传目录（需指向挂载卷，随数据一起持久化）
       - ANNOUNCEMENT_UPLOAD_DIR=/app/data/uploads
-      # 容器内 wiki 挂载点固定为 /app/wiki。环境变量优先于 .env 文件值
-      # （config.py 启动期口径），可纠正本地 backend/.env 里 KB_WIKI_DIR=../wiki
-      # 这种按宿主机路径写的值；生产 .env 若已写 /app/wiki，此覆盖也无害。
-      - KB_WIKI_DIR=/app/wiki
-      # 知识库静态资源目录（FLPR-72）：kb_migrate.py 把 wiki/public/doc-image/*.png
-      # 搬到这里；web 容器只读挂同一目录，由 nginx /doc-image/ alias 对外服务。
+      # 知识库静态资源目录：web 容器只读挂同一目录，由 nginx /doc-image/ alias 对外服务。
       - KB_ASSET_DIR=/app/data/kb-assets
       # 本地只跑 API / 联调时可在根 .env 设 CRON_ENABLED=0 关闭镜像内定时任务
       - CRON_ENABLED=${CRON_ENABLED:-1}
@@ -53,9 +48,7 @@ services:
       # 缺文件时 config.py 会静默降级，故部署前必须确保该文件存在）。
       # 生产改挂 /opt/xqly-website/backend/.env:/app/backend/.env:ro
       - ./backend/.env:/app/backend/.env:ro
-      # 知识库单一数据源：仓库 wiki/ 源码（kb_sync.py 按 MD5 增量入库，只读挂载）
-      - ./wiki:/app/wiki:ro
-      # 知识库静态资源卷：迁移脚本写入 /doc-image/，web nginx 只读对外服务
+      # 知识库静态资源卷：nginx /doc-image/ alias 只读对外服务
       - ./backend/data/kb-assets:/app/data/kb-assets
     ports:
       # 默认只绑回环，便于宿主机直接调试接口；容器名与路径保持不变。

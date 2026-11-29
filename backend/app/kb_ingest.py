@@ -7,9 +7,8 @@ RAG 管线各环节统一使用 LangChain 组件：
   （OpenAI 兼容端点，默认硅基流动 bge-m3；向量仍按 float32 小端 BLOB 存
   ``kb_chunks.embedding``，数据库结构不变）
 
-被两个调用方共用（同一套切片与向量，保证检索一致性）：
-- backend/kb_sync.py        同步 CLI（独立进程，sqlite3 直写）
-- app/kb.py 管理接口        异步 FastAPI（AsyncSession + FTS 原生 SQL）
+被后台管理接口调用（app/kb.py 管理接口：AsyncSession + FTS 原生 SQL；
+同步 CLI 已随旧组件下线，统一由后台文档树入口摄入）。
 
 切片器规格见 docs/智能客服/智能客服P0落地方案.md §5.2：
 代码块保护、标题路径、按段落/句子递归切分，目标 chunk_size=600、chunk_overlap=80。
@@ -48,7 +47,7 @@ _BLANK_LINES_RE = re.compile(r"\n{3,}")
 
 
 def clean_markdown(text: str) -> str:
-    """wiki 源文件清洗：去 frontmatter / 容器标记 / HTML 注释，压缩连续空行。"""
+    """知识库文档清洗：去 frontmatter / 容器标记 / HTML 注释，压缩连续空行。"""
     text = _FRONTMATTER_RE.sub("", text or "")
     text = _CONTAINER_RE.sub("", text)
     text = _HTML_COMMENT_RE.sub("", text)

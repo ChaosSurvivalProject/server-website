@@ -8,7 +8,7 @@
 # 镜像（GHCR，连字符命名；metadata-action 会自动将镜像名转为小写）：
 #   - ghcr.io/<owner>/<repo>-backend → backend/Dockerfile（FastAPI 后端）
 #   - ghcr.io/<owner>/<repo>-web     → web/Dockerfile（统一前端 nginx：
-#     主站 / /admin/ /wiki/ 三合一，反代 /api）
+#     主站 / /admin/ 后台；/wiki/ 由后端 SSR 提供，反代 /api）
 #
 # 为什么用 <owner>/<repo>-backend 而不是 <owner>/<repo>/backend 多级包名：
 #   GitHub 官方对 GHCR 镜像名的标准表述是两段式 OWNER/IMAGE；多级嵌套路径
@@ -18,7 +18,7 @@
 #
 # 与 docker-compose.yml 的关系：本工作流只构建并推送镜像，不起 compose
 #   服务、不改容器名（xqly-website-backend / xqly-website-web）、不依赖
-#   .env、宿主机端口、数据卷与 wiki 挂载。两个 Dockerfile 的构建上下文
+#   .env、宿主机端口与数据卷。两个 Dockerfile 的构建上下文
 #   均为仓库根目录（与 compose 中 build.context: . 一致），因此这里同样
 #   用 context: .，Dockerfile 内 COPY backend/... 的路径才不会失效。
 #

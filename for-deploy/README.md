@@ -25,7 +25,7 @@
 | 文件 | 生产位置 | 说明 |
 | --- | --- | --- |
 | `xqly.xt91tv.shop.conf` | `/opt/1panel/www/conf.d/xqly.xt91tv.shop.conf` | 1panel 生成的站点 server 块。**除末尾那行 `include .../proxy/*.conf;` 外全部由面板生成**，不要把它当成手工配置来维护 |
-| `xqly-app.conf` | `/opt/1panel/www/sites/xqly.xt91tv.shop/proxy/xqly-app.conf` | 手工维护的应用 location：静态资源缓存 + `/api/kb/` SSE 四件套 + `/api` 反代 + legacy 兼容路径 + `/admin`、`/wiki` 跳转 + `/wiki/` cleanUrls + **SPA fallback** |
+| `xqly-app.conf` | `/opt/1panel/www/sites/xqly.xt91tv.shop/proxy/xqly-app.conf` | 手工维护的应用 location：静态资源缓存 + `/api/kb/` SSE 四件套 + `/api` 反代 + legacy 兼容路径 + `/admin`、`/wiki` 跳转 + `/wiki/` 反代后端 SSR + **SPA fallback** |
 
 ## 与生产保持同步
 
@@ -53,7 +53,7 @@ ssh root@<生产机> 'docker exec 1Panel-openresty-TV94 nginx -t && docker exec 
 
 ## 生产/自包含部署（根 docker-compose.yml 的 web 服务）
 
-仓库根目录 `docker-compose.yml` 定义了 `xqly-website-web` 服务（`web/Dockerfile` + `web/nginx.conf`）：三个前端在镜像内多阶段构建、收进**一个 nginx 容器**（`xqly-website-web`），按与 `xqly-app.conf` 相同的规则分发 `/` 主站、`/admin/`、`/wiki/`，并反代 `/api` 到 `xqly-website-backend:5000`。生产由 1panel/OpenResty 反代 `127.0.0.1:8090`；测试环境绑 `0.0.0.0:8090` 便于局域网访问。镜像统一由 CI 构建后 `pull` 运行。
+仓库根目录 `docker-compose.yml` 定义了 `xqly-website-web` 服务（`web/Dockerfile` + `web/nginx.conf`）：frontend / admin-frontend 两个前端在镜像内多阶段构建、收进**一个 nginx 容器**（`xqly-website-web`），按与 `xqly-app.conf` 相同的规则分发 `/` 主站、`/admin/`，`/wiki/` 反代后端 SSR，并反代 `/api` 到 `xqly-website-backend:5000`。生产由 1panel/OpenResty 反代 `127.0.0.1:8090`；测试环境绑 `0.0.0.0:8090` 便于局域网访问。镜像统一由 CI 构建后 `pull` 运行。
 
 两点注意：
 
@@ -95,8 +95,8 @@ diff <(grep -E '^[[:space:]]*location[[:space:]]' web/nginx.conf | sed -E 's/^[[
 
 1. **`/etc/cron.d` 的行是 6 段**：`分 时 日 月 周 用户名 命令`，漏写用户名会被当成 `user=cd` 而静默不执行。
 2. **cron 不继承容器 environment**，也不看 `TZ` 环境变量：
-   - 业务路径（`ANNOUNCEMENT_DB` / `ANNOUNCEMENT_UPLOAD_DIR` / `KB_WIKI_DIR`）必须写进 crontab 文件，**并与 `docker-compose.yml` 的 `environment` 同步**，否则任务读写 `/app/backend/data`（镜像内路径，非挂载卷），表现为「跑完什么也没变」；
-   - 调度时区看镜像的 `/etc/localtime`（Dockerfile 已设 `Asia/Shanghai`），所以 `0 3` 就是北京时间 03:00。
+   - 业务路径（`ANNOUNCEMENT_DB` / `ANNOUNCEMENT_UPLOAD_DIR`）必须写进 crontab 文件，**并与 `docker-compose.yml` 的 `environment` 同步**，否则任务读写 `/app/backend/data`（镜像内路径，非挂载卷），表现为「跑完什么也没变」；
+   - 调度时区看镜像的 `/etc/localtime`（Dockerfile 已设 `Asia/Shanghai`），所以 `30 3` 就是北京时间 03:30。
 
 ### 验证定时任务
 
@@ -110,7 +110,7 @@ docker exec xqly-website-backend ls -l /etc/cron.d/xqly-jobs   # 属主 root、�
 实跑任务本身检查脚本与路径是否可用：
 
 ```bash
-docker exec xqly-website-backend python backend/kb_sync.py --check
+docker exec xqly-website-backend python backend/github_sync.py --dry-run
 docker exec xqly-website-backend python backend/staff_expire.py --dry-run
 docker exec xqly-website-backend python backend/forum_purge.py --dry-run
 ```
@@ -119,6 +119,6 @@ docker exec xqly-website-backend python backend/forum_purge.py --dry-run
 
 注意：
 
-- **四条任务都是 0 变更空跑安全**：`kb_sync` 无变更时不动 `index_version`、`github_sync` 按 Tag 判存只增不改、`staff_expire` 无到期行时不写库、`forum_purge` 无超期帖时不写库，漏跑不会写坏数据。真正的影响是**时效**——`kb_sync` 漏挂则 wiki 新页面不进知识库（客服静默答不上来，不报错）；`staff_expire` 漏挂只影响后台台账状态刷新时效（判定权威是 `valid_to`，公开核验接口查询时会懒更新兜底，**不影响核验正确性**）；`forum_purge` 漏挂只让超 30 天的回收站帖多留几天（判定权威是 `deleted_at`，恢复接口自校验 + 列表自过滤，超期帖用户看不到也恢复不了）。
-- **上线清单必须逐条实跑核对**：`kb_sync` 的 crontab 曾在旧站上线清单里被默认"已完成"，实际自 2026-09-21 上线起一直未挂，直到 2026-09-26 实跑 `crontab -l` 才发现。crontab、nginx location、构建产物这类**代码侧无法自证**的上线项，一律上服务器实跑一遍再在 `TODO.md` 打勾。
+- **三条任务都是 0 变更空跑安全**：`github_sync` 按 Tag 判存只增不改、`staff_expire` 无到期行时不写库、`forum_purge` 无超期帖时不写库，漏跑不会写坏数据。真正的影响是**时效**——`staff_expire` 漏挂只影响后台台账状态刷新时效（判定权威是 `valid_to`，公开核验接口查询时会懒更新兜底，**不影响核验正确性**）；`forum_purge` 漏挂只让超 30 天的回收站帖多留几天（判定权威是 `deleted_at`，恢复接口自校验 + 列表自过滤，超期帖用户看不到也恢复不了）。
+- **上线清单必须逐条实跑核对**：定时任务曾在旧站上线清单里被默认"已完成"，实际自 2026-09-21 上线起一直未挂，直到 2026-09-26 实跑 `crontab -l` 才发现。crontab、nginx location、构建产物这类**代码侧无法自证**的上线项，一律上服务器实跑一遍再在 `TODO.md` 打勾。
 - 日志统一进容器 stdout（`docker logs xqly-website-backend`），不再落宿主机 `/var/log/*.log`；如需留存历史，用 docker 的 log driver 或 `docker logs --since`，暂不需轮转。

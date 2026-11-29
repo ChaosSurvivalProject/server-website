@@ -1,17 +1,16 @@
 # AGENTS.md
 
-星穹旅驿 Minecraft 服务器官方网站（frontend + backend + wiki 三合一仓库）。整体架构与目录树见 [README.md](README.md)，后端接口清单见 [docs/api-reference.md](docs/api-reference.md)；**本文件只记录项目特有的规约与坑**，通用工程惯例不在此重复。各规约小节的完整原文已下沉 `docs/agents/`（2026-11-07 文档重构），本文件只留硬性禁区速览——动代码前先读对应专题文档。
+星穹旅驿 Minecraft 服务器官方网站（frontend + backend + admin-frontend 三子项目仓库）。整体架构与目录树见 [README.md](README.md)，后端接口清单见 [docs/api-reference.md](docs/api-reference.md)；**本文件只记录项目特有的规约与坑**，通用工程惯例不在此重复。各规约小节的完整原文已下沉 `docs/agents/`（2026-11-07 文档重构），本文件只留硬性禁区速览——动代码前先读对应专题文档。
 
 ## 仓库结构要点
 
-- 四个子项目相互独立，各自持有 `package.json` / `node_modules`，**没有根级 workspace**，仓库也没有根级 `package.json`——所有安装、构建、开发命令必须在对应子目录（`frontend/`、`backend/`、`wiki/`、`admin-frontend/`）内执行；不要提交 `node_modules/`、`dist/`、`*.db`、`backend/data/`、`wiki/.vitepress/cache|dist/`（见 `.gitignore`）。
+- 三个子项目相互独立，各自持有 `package.json` / `node_modules`，**没有根级 workspace**，仓库也没有根级 `package.json`——所有安装、构建、开发命令必须在对应子目录（`frontend/`、`backend/`、`admin-frontend/`）内执行；不要提交 `node_modules/`、`dist/`、`*.db`、`backend/data/`（见 `.gitignore`）。
 
 ## 常用命令
 
 ```bash
 cd backend && pip install -r requirements.txt && python3 run.py    # 后端 (FastAPI, :5000)，uvicorn --reload 开发模式；python3 seed.py 写入示例公告数据
 cd frontend && npm install && npm run dev                          # 前端 (Vite, :5173)；npm run build 产物 dist/（gitignore）
-cd wiki && npm install && npm run dev                              # Wiki (VitePress)；npm run build 产物 .vitepress/dist/
 cd admin-frontend && pnpm install && pnpm dev                      # 后台管理 (Vite + Element Plus)，dev 端口取 .env.development 的 VITE_PORT（当前 3005，覆盖 .env 的 8848）；pnpm build 产物 dist/ 部署到 /admin/
 ```
 
@@ -21,7 +20,7 @@ cd admin-frontend && pnpm install && pnpm dev                      # 后台管�
 
 ## 主题适配规约（全局）
 
-完整规约见 [docs/agents/theme.md](docs/agents/theme.md)。硬性禁区：**任何新增或修改的 UI（前台 / 后台 / Wiki、页面 / 组件 / 弹窗 / 编辑器 / 徽章）都必须同时适配浅色与深色两套主题**——禁止写死单一主题色值、禁止只给一套色板、禁止切主题后要刷新才生效。前台主题源是 `frontend/src/utils/theme.js` 的 `themeState.resolved`（响应式，`<html data-theme>`），后台是 pure-admin 切 `<html class="dark">`（无响应式 store，必要时用 `MutationObserver`）；颜色优先走令牌（`--brand-*` / `--fx-*` / `--el-*`），JS 内联色板必须给 `color/bg` + `colorDark/bgDark` 双套并随主题即时切换。
+完整规约见 [docs/agents/theme.md](docs/agents/theme.md)。硬性禁区：**任何新增或修改的 UI（前台 / 后台 / /wiki/ SSR 页面、页面 / 组件 / 弹窗 / 编辑器 / 徽章）都必须同时适配浅色与深色两套主题**——禁止写死单一主题色值、禁止只给一套色板、禁止切主题后要刷新才生效。前台主题源是 `frontend/src/utils/theme.js` 的 `themeState.resolved`（响应式，`<html data-theme>`），后台是 pure-admin 切 `<html class="dark">`（无响应式 store，必要时用 `MutationObserver`）；颜色优先走令牌（`--brand-*` / `--fx-*` / `--el-*`），JS 内联色板必须给 `color/bg` + `colorDark/bgDark` 双套并随主题即时切换。
 
 ## 移动端适配规约（全局）
 
@@ -29,7 +28,7 @@ cd admin-frontend && pnpm install && pnpm dev                      # 后台管�
 
 ## 知识库 / 智能客服规约
 
-完整规约见 [docs/agents/kb.md](docs/agents/kb.md)。硬性禁区：wiki 是知识库单一数据源（先改 wiki，再跑 `backend/kb_sync.py`）；索引热更新是设计点（**服务端不需重启**，别改成"重启生效"）；限流状态在进程内（多 worker 必须换共享存储）；RAG 内部实现已自 2026-11-12 改用 LangChain 组件（覆盖原"不引 LangChain"决策，**不要引入 `langchain-community`**，依赖以 `backend/requirements.txt` 为准）；流式渲染必须复用 `frontend/src/utils/markdown.js` 管线。
+完整规约见 [docs/agents/kb.md](docs/agents/kb.md)。硬性禁区：知识库是唯一数据源，Wiki 是其用户侧可视化（后台文档树录入一次即完成正文落库与索引热更新）；索引热更新是设计点（**服务端不需重启**，别改成"重启生效"）；限流状态在进程内（多 worker 必须换共享存储）；RAG 内部实现已自 2026-11-12 改用 LangChain 组件（覆盖原"不引 LangChain"决策，**不要引入 `langchain-community`**，依赖以 `backend/requirements.txt` 为准）；流式渲染必须复用 `frontend/src/utils/markdown.js` 管线。
 
 ## 员工名片模块规约
 
@@ -55,9 +54,9 @@ DB `servers` 表是唯一权威（内存 `SERVERS` 只是读缓存）。硬性�
 
 完整规约见 [docs/agents/frontend-config.md](docs/agents/frontend-config.md)。硬性禁区：站点配置一律走 Vite 环境变量并经 `mc-config.js` 读取（三个 `.env` 文件随仓库提交，**禁止组件直读 `import.meta.env` 或硬编码站点值**）；模板静态图片必须先 `import` 再绑 `:src`，**禁止写 `/src/...` 绝对路径**（生产 404，dev 看不出来）。
 
-## Wiki 规约
+## /wiki/ 可视化规约
 
-完整规约见 [docs/agents/frontend-config.md](docs/agents/frontend-config.md)。要点：VitePress `base: '/wiki'`，站内链接写相对路径、外链必须带协议；新增页面放三大分区（`for-new/` / `management/` / `develop/`）并在 `.vitepress/config.mts` 侧边栏登记；官网外链统一 `https://xqly.xt91tv.shop`（勿写死 IP 或旧 `:23333` 端口）。
+完整规约见 [docs/agents/frontend-config.md](docs/agents/frontend-config.md)。要点：`/wiki/` 由后端 `kb_view.py` 按知识库文档树 SSR 直出，服务端不重启即生效；站点 URL/canonical/OG 沿用旧链接口径，官网外链统一 `https://xqly.xt91tv.shop`（勿写死 IP 或旧 `:23333` 端口）。
 
 ## Git 规约
 
@@ -77,7 +76,7 @@ DB `servers` 表是唯一权威（内存 `SERVERS` 只是读缓存）。硬性�
 
 ### 生产定时任务（镜像内 cron）
 
-四条任务已进后端镜像（`backend/crontab` → `/etc/cron.d/xqly-jobs`：0 3 kb_sync --incremental、30 3 github_sync（GitHub Release 批量同步，只增不改幂等）、0 4 staff_expire、0 5 forum_purge，均空跑安全）；**cron 不继承容器 environment**，业务路径必须写进 crontab 且与 docker-compose.yml 的 environment 同步；`CRON_ENABLED=0` 可关闭。
+三条任务已进后端镜像（`backend/crontab` → `/etc/cron.d/xqly-jobs`：30 3 github_sync（GitHub Release 批量同步，只增不改幂等）、0 4 staff_expire、0 5 forum_purge，均空跑安全）；**cron 不继承容器 environment**，业务路径必须写进 crontab 且与 docker-compose.yml 的 environment 同步；`CRON_ENABLED=0` 可关闭。
 
 ## for-deploy 留档目录
 

@@ -8,7 +8,7 @@
                     docs/智能客服/智能客服P0落地方案.md §4.3，此例外已写入 AGENTS.md
 
 管理接口（require_admin，包络正常）：
-  GET    /kb/admin/documents              分页列表（page/pageSize/sourceType）
+  GET    /kb/admin/documents              分页列表（page/pageSize）
   GET    /kb/admin/documents/{id}         文档详情（属性面板读取完整字段，FLPR-75）
   POST   /kb/admin/documents              手动新增（同步切片 + Embedding）
   POST   /kb/admin/documents/upload       文档上传（PDF / DOCX / PPTX / MD / TXT → Markdown 入库 + 原件留存）
@@ -193,7 +193,6 @@ class KBDocumentOut(BaseModel):
     id: int
     title: str
     node_id: Optional[int] = Field(default=None, alias="nodeId")
-    source_type: str = Field(..., alias="sourceType")
     source_path: str = Field(default="", alias="sourcePath")
     content_hash: str = Field(default="", alias="contentHash")
     # FLPR-76：SSR 用的原始 Markdown，供后台编辑器回显（仅管理接口，包络正常）
@@ -537,7 +536,7 @@ async def _write_document_to_node(
         and doc.content_hash == content_hash
     )
     if unchanged:
-        # 判重命中：沿用 kb_sync.py 思路，正文没变就一次 Embedding 都不调
+        # 判重命中：正文没变就一次 Embedding 都不调
         if not doc.content_md:
             doc.content_md = content
         doc.title = node.title
@@ -902,16 +901,12 @@ async def chat(
 async def admin_list_documents(
     page: int = Query(default=1, ge=1),
     pageSize: int = Query(default=10, ge=1, le=100),
-    sourceType: Optional[str] = Query(default=None),
     db: AsyncSession = Depends(get_db),
     _admin=Depends(require_admin),
 ):
-    """分页列表（可按 sourceType 筛选：wiki | manual）。"""
+    """分页列表（独立文档，不含文档树节点）。"""
     stmt = select(KBDocument)
     count_stmt = select(func.count()).select_from(KBDocument)
-    if sourceType in ("wiki", "manual"):
-        stmt = stmt.where(KBDocument.source_type == sourceType)
-        count_stmt = count_stmt.where(KBDocument.source_type == sourceType)
     total = (await db.execute(count_stmt)).scalar_one()
     stmt = stmt.order_by(KBDocument.id.desc()).offset((page - 1) * pageSize).limit(pageSize)
     items = (await db.execute(stmt)).scalars().all()
@@ -1463,7 +1458,7 @@ async def _actual_dim_report(db: AsyncSession) -> dict:
     """全库实际切片维度体检（float32 BLOB：维度 = length(embedding) // 4）。
 
     键为维度字符串（供 JSON），值为切片数；非 4 字节对齐的脏 BLOB 记为 -1。
-    与 kb_migrate.chunk_dim_report 同口径，是 dimConsistent 的验收依据。
+    与后台统计报表同口径，是 dimConsistent 的验收依据。
     """
     rows = (
         await db.execute(

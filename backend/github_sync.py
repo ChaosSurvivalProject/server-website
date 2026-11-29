@@ -5,7 +5,7 @@
   python3 github_sync.py --resource 3 # 只同步单个资源（手动排障用）
   python3 github_sync.py --dry-run    # 只统计会扫描哪些资源，不请求 GitHub 不写库
 
-crontab（backend/crontab → /etc/cron.d/xqly-jobs，北京时间 03:30，避开既有任务）：
+crontab（backend/crontab → /etc/cron.d/xqly-jobs，北京时间 03:30，与其余两条任务错峰）：
   30 3 * * * root cd /app && python backend/github_sync.py >> /proc/1/fd/1 2>&1
 
 与查询路径共用 app.resource_sync_core.sync_resource_batch（双轨口径唯一：

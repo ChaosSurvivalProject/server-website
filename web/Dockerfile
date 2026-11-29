@@ -2,11 +2,11 @@
 # ============================================================================
 # 星穹旅驿官网 · 统一前端镜像（web）
 #
-# 三个前端（主站 frontend / 后台管理 admin-frontend / wiki）在多阶段构建里
-# 各自编译成静态产物，最终收进一个 nginx:alpine 单容器统一对外：
+# 两个前端（主站 frontend / 后台管理 admin-frontend）在多阶段构建里各自
+# 编译成静态产物，最终收进一个 nginx:alpine 单容器统一对外：
 #   /        → frontend 构建产物（SPA，history 路由由 try_files 兜底）
 #   /admin/  → admin-frontend 构建产物（pure-admin-thin，VITE_PUBLIC_PATH=/admin/）
-#   /wiki/   → wiki 构建产物（VitePress，base=/wiki，cleanUrls 靠 try_files）
+#   /wiki/   → 反代 xqly-website-backend:5000 的 SSR 可视化（知识库是唯一数据源）
 #   /api     → 反代 xqly-website-backend:5000（SSE location 已单独配四件套）
 #
 # 与生产拓扑的对应关系：生产是 1panel OpenResty（host 网络）按
@@ -53,18 +53,6 @@ RUN rm -f pnpm-workspace.yaml && pnpm build
 # 产物：/build/admin-frontend/dist
 
 
-FROM node:20-alpine AS build-wiki
-
-WORKDIR /build/wiki
-COPY wiki/package.json wiki/package-lock.json ./
-RUN sed -i 's#https://registry.npmmirror.com#https://registry.npmjs.org#g' package-lock.json \
-    && npm ci --registry=https://registry.npmjs.org
-
-COPY wiki/ ./
-RUN npm run build
-# 产物：/build/wiki/.vitepress/dist（VitePress 1.x，含 index.md 转出的 404.html）
-
-
 FROM nginx:stable-alpine
 
 ENV TZ=Asia/Shanghai
@@ -73,12 +61,10 @@ ENV TZ=Asia/Shanghai
 RUN rm -f /etc/nginx/conf.d/default.conf
 COPY web/nginx.conf /etc/nginx/conf.d/app.conf
 
-# 三个前端的静态产物按生产站点目录的同款层级归位：
+# 两个前端的静态产物按生产站点目录的同款层级归位；/wiki/ 走后端 SSR，无静态产物：
 #   /usr/share/nginx/html/           ← frontend dist（站点根）
 #   /usr/share/nginx/html/admin/     ← admin dist
-#   /usr/share/nginx/html/wiki/      ← wiki .vitepress/dist
 COPY --from=build-frontend /build/frontend/dist/ /usr/share/nginx/html/
 COPY --from=build-admin    /build/admin-frontend/dist/ /usr/share/nginx/html/admin/
-COPY --from=build-wiki     /build/wiki/.vitepress/dist/ /usr/share/nginx/html/wiki/
 
 EXPOSE 80

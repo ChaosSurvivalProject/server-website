@@ -4,10 +4,10 @@
   python3 forum_purge.py              # 物理清除超 30 天的回收站帖，输出清理条数
   python3 forum_purge.py --dry-run    # 只统计将清除的条数，不写库
 
-crontab 每日一次（漏挂不影响正确性——判定权威是 deleted_at，恢复接口自校验 +
-回收站列表自过滤，超期帖用户看不到也恢复不了，数据只是多留几天，与员工名片
-valid_to 同款口径；见 for-deploy/crontab）：
-  0 5 * * * cd /path/to/backend && /usr/bin/python3 forum_purge.py >> ../logs/forum_purge.log 2>&1
+crontab（backend/crontab → /etc/cron.d/xqly-jobs，北京时间 05:00；漏挂不影响
+正确性——判定权威是 deleted_at，恢复接口自校验 + 回收站列表自过滤，超期帖用户
+看不到也恢复不了，数据只是多留几天，与员工名片 valid_to 同款口径）：
+  0 5 * * * root cd /app && python backend/forum_purge.py >> /proc/1/fd/1 2>&1
 
 与"作者彻底删除"共用 app.forum_core.purge_due → cascade_delete_article（语义唯一）。
 刻意从 forum_core 而非 app.forum import：后者顶部是完整 APIRouter，import 即构建

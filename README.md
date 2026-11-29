@@ -11,7 +11,6 @@
 |------|------|--------|
 | `frontend/` | 官网前端（首页、公告、社区论坛、资源中心、员工名片验证） | Vue 3 + Vite + Vue Router + Axios + ECharts |
 | `backend/` | 官网后端（公告、认证、论坛、资源中心、员工名片、服务器监控、知识库智能客服） | FastAPI + SQLAlchemy (async) + SQLite (aiosqlite) + Pydantic v2 |
-| `wiki/` | 服务器文档站（同时是知识库的单一数据源） | VitePress |
 | `admin-frontend/` | 后台管理前端（内容运营 / 社区管理 / 员工管理 / 资源中心 / 智能客服 / 系统管理） | Vue 3 + TypeScript + Element Plus + Pinia（[pure-admin-thin](https://github.com/pure-admin/pure-admin-thin)） |
 
 ## 效果预览
@@ -26,15 +25,15 @@
 - 官网 + 公告系统：富文本 / Markdown 双格式公告；先审后发的社区论坛（两级评论、回收站、站内信通知）
 - 资源中心：后台手动维护资源 / 版本 / 下载资产元数据，前台列表筛选 + 详情页，下载经 `/download/asset/{id}` 302 跳转 GitHub 并记录「下载跳转次数」（非 GitHub 实际下载量）
 - 员工名片：二维码扫码验证页 + 管理员台账（撤销 / 续期 / 换码 / CSV 导出）
-- 智能客服：基于 wiki 知识库的检索增强问答（向量 + FTS5 混合检索、SSE 流式回答）
+- 智能客服：基于知识库的检索增强问答（向量 + FTS5 混合检索、SSE 流式回答）
 - 服务器监控：游戏服务器地址后台可维护（DB 持久化），首页在线状态与排行榜
-- 服务器文档站：VitePress（挂载于 `/wiki`），萌新指南 / 服务器管理 / 服务器建设三分区
+- 服务器文档站：`/wiki/` 由后端按知识库文档树 SSR 直出，新增文档即时上线
 
 ## 快速开始
 
 环境要求：Node.js 20.19+（Vite 7 要求）、Python 3.10+。
 
-开发/测试统一走一键脚本：Linux/macOS `./dev.sh`（`start` / `stop` / `restart` / `status` / `logs`），Windows `dev.bat`；四个服务端口为 backend 5000 / frontend 5173 / wiki 5174 / admin 3005。本地整栈（含统一前端 nginx）用 `cp .env.example .env && docker compose up -d --build`，访问 `http://127.0.0.1:8090/`；详见 [docs/development.md](docs/development.md) 与 [docs/deployment.md](docs/deployment.md)。
+开发/测试统一走一键脚本：Linux/macOS `./dev.sh`（`start` / `stop` / `restart` / `status` / `logs`），Windows `dev.bat`；三个服务端口为 backend 5000 / frontend 5173 / admin 3005。本地整栈（含统一前端 nginx）用 `cp .env.example .env && docker compose up -d --build`，访问 `http://127.0.0.1:8090/`；详见 [docs/development.md](docs/development.md) 与 [docs/deployment.md](docs/deployment.md)。
 
 下面保留各子项目的手动命令，仅供单独调试某个子项目时使用：
 
@@ -50,7 +49,7 @@ npm install
 npm run dev               # http://localhost:5173，开发模式 API 直连本地后端 :5000
 ```
 
-其他子项目：`cd wiki && npm install && npm run dev`（VitePress，构建产物 `.vitepress/dist/`）；`cd admin-frontend && pnpm install && pnpm dev`（后台管理，dev 端口 3005，API 代理到后端 :5000）。
+其他子项目：`cd admin-frontend && pnpm install && pnpm dev`（后台管理，dev 端口 3005，API 代理到后端 :5000）。
 
 可选：`cd backend && python3 seed.py` 写入示例公告数据；在仓库根目录 `docker compose up -d --build` 起后端 + 统一前端容器（见 [docs/deployment.md](docs/deployment.md)）。完整安装 / 构建 / 环境变量说明见 [docs/development.md](docs/development.md)。
 

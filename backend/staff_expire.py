@@ -4,9 +4,10 @@
   python3 staff_expire.py              # 全表到期回写，输出刷新行数
   python3 staff_expire.py --dry-run    # 只统计将刷新的行数，不写库
 
-crontab 每日一次（漏挂不影响核验正确性——判定权威是 valid_to，
-公开验证接口查询时懒更新会兜底回写，见 app/staff.py::expire_due）：
-  0 4 * * * cd /path/to/backend && /usr/bin/python3 staff_expire.py >> ../logs/staff_expire.log 2>&1
+crontab（backend/crontab → /etc/cron.d/xqly-jobs，北京时间 04:00；漏挂不影响
+核验正确性——判定权威是 valid_to，公开验证接口查询时懒更新会兜底回写，见
+app/staff.py::expire_due）：
+  0 4 * * * root cd /app && python backend/staff_expire.py >> /proc/1/fd/1 2>&1
 
 与查询路径共用同一个函数 app.staff_core.expire_due（规格 §4.5 硬规则：语义唯一；
 从 staff_core 而非 app.staff import —— 后者是完整 APIRouter，import 即构建全部

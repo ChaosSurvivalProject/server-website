@@ -4,8 +4,6 @@
 .gitignore
 **/node_modules
 **/dist
-wiki/.vitepress/cache
-wiki/.vitepress/dist
 backend/data
 # 含 API Key 的配置绝不进镜像（运行时由 compose 只读挂载）
 backend/.env
