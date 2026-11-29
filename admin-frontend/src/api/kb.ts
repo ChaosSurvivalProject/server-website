@@ -4,12 +4,16 @@ import { http } from "@/utils/http";
 export type KBDocumentItem = {
   id: number;
   title: string;
+  /** FLPR-76：正文归属的文档树节点；独立文档为 null */
+  nodeId: number | null;
   sourceType: "wiki" | "manual";
   sourcePath: string;
   contentHash: string;
+  /** FLPR-76：SSR 用的原始 Markdown，供后台编辑器回显 */
+  contentMd: string;
   /** 文档类型（默认 markdown；上传时按后缀落 pdf / docx / md / txt 等） */
   docType: string;
-  /** 上传原件文件名；wiki / 手动粘贴为空，空即无可下载原件 */
+  /** 上传原件文件名；手动粘贴为空，空即无可下载原件 */
   originalFilename: string;
   status: "ready" | "failed";
   errorMessage: string;
@@ -46,6 +50,7 @@ export type KBStats = {
   embedDim: number | null;
   configDim: number;
   embedModel: string;
+  actualDims: Record<string, number>;  // 全库实际切片维度分布（FLPR-73 验收依据）
   totalChars: number;
   vectorEnabled: boolean;
 };
@@ -64,23 +69,50 @@ export const getKBDocuments = (params: {
   return http.request<KBDocumentPage>("get", "/api/kb/admin/documents", { params });
 };
 
-/** 手动新增知识（粘贴 Markdown，同步切片 + Embedding，1-3s） */
-export const createKBDocument = (data: { title: string; content: string }) => {
+/** FLPR-76 正文写入入参：节点挂接 + 判重跳过 Embedding。
+ * publish=false 表示仅入库不公开（草稿），true 表示上传即上线可视化页面。 */
+export type KBDocumentWrite = {
+  nodeId?: number | null;
+  title: string;
+  content: string;
+  slug?: string;
+  description?: string;
+  publish?: boolean;
+  revision?: number;
+};
+
+/** 新增 / 编辑正文（同步切片 + Embedding；hash 未变时后端零调用） */
+export const createKBDocument = (data: KBDocumentWrite) => {
   return http.request<KBDocumentItem>("post", "/api/kb/admin/documents", { data });
 };
 
-/** 删除文档（wiki 来源会被后端 400 拒绝；同时清理上传原件） */
+/** 删除独立文档（归属文档树的文档请走 deleteKBNode；同时清理上传原件） */
 export const deleteKBDocument = (id: number) => {
   return http.request("delete", `/api/kb/admin/documents/${id}`);
 };
 
-/** 上传文档（PDF / DOCX / PPTX / MD / TXT）：解析成 Markdown 入 manual 库并留存原始文件。
+/** 上传文档（PDF / DOCX / PPTX / MD / TXT）：解析成 Markdown 后走同一正文入口挂节点。
  * ⚠️ FormData 必须显式声明 multipart/form-data，否则 http 默认 application/json 会 422。
  * http 层已解包 {code,message,data}，拿到的直接是文档对象。 */
-export const uploadKBDocument = (file: File, title?: string): Promise<KBDocumentItem> => {
+export const uploadKBDocument = (
+  file: File,
+  data: {
+    title?: string;
+    nodeId?: number | null;
+    slug?: string;
+    description?: string;
+    publish?: boolean;
+    revision?: number;
+  } = {}
+): Promise<KBDocumentItem> => {
   const fd = new FormData();
   fd.append("file", file);
-  if (title) fd.append("title", title);
+  if (data.title) fd.append("title", data.title);
+  if (data.nodeId != null) fd.append("nodeId", String(data.nodeId));
+  if (data.slug) fd.append("slug", data.slug);
+  if (data.description) fd.append("description", data.description);
+  if (data.publish != null) fd.append("publish", String(data.publish));
+  if (data.revision != null) fd.append("revision", String(data.revision));
   return http.request<KBDocumentItem>("post", "/api/kb/admin/documents/upload", {
     data: fd,
     timeout: 120000,
@@ -88,7 +120,25 @@ export const uploadKBDocument = (file: File, title?: string): Promise<KBDocument
   });
 };
 
-/** 下载上传的原始文件（wiki 来源 400；需带 token，走 blob 由调用方触发保存）。 */
+/** 仅解析上传文件为 Markdown（不写库、不挂节点，新建文档弹窗用）。
+ * ⚠️ FormData 必须显式声明 multipart/form-data，否则 422。 */
+export const parseKBDocument = (
+  file: File
+): Promise<{ contentMd: string; title: string; docType: string }> => {
+  const fd = new FormData();
+  fd.append("file", file);
+  return http.request<{ contentMd: string; title: string; docType: string }>(
+    "post",
+    "/api/kb/admin/documents/parse",
+    {
+      data: fd,
+      timeout: 120000,
+      headers: { "Content-Type": "multipart/form-data" }
+    }
+  );
+};
+
+/** 下载上传的原始文件（无原件 404；需带 token，走 blob 由调用方触发保存）。 */
 export const downloadKBDocument = (id: number): Promise<Blob> => {
   return http.request<Blob>("get", `/api/kb/admin/documents/${id}/download`, {
     responseType: "blob"
@@ -100,11 +150,136 @@ export const getKBChunks = (id: number) => {
   return http.request<KBChunkItem[]>("get", `/api/kb/admin/documents/${id}/chunks`);
 };
 
-/** 重建（幂等：wiki 来源整篇重建，manual 来源重嵌入现有切片） */
+/** 重建（幂等：有 content_md 时整篇重建，否则重嵌入现有切片） */
 export const reindexKBDocument = (id: number) => {
   return http.request<KBDocumentItem>(
     "post",
     `/api/kb/admin/documents/${id}/reindex`
+  );
+};
+
+/** 文档详情（FLPR-75）：属性面板按 documentId 读取完整字段 */
+export const getKBDocumentDetail = (id: number) => {
+  return http.request<KBDocumentItem>("get", `/api/kb/admin/documents/${id}`);
+};
+
+// ══════════ 知识库文档树（FLPR-71 后端 / FLPR-75 后台 UI）══════════
+// 契约参照 backend/app/kb.py 的 /api/kb/admin/nodes* 接口（require_admin）。
+// 层级与正文分表：树操作只写 kb_nodes、零 Embedding；只有回收站恢复会重新摄入。
+
+export type KBNodeType = "folder" | "doc";
+
+/** 文档树节点（对应 _node_out） */
+export type KBNodeItem = {
+  id: number;
+  parentId: number | null;
+  nodeType: KBNodeType;
+  title: string;
+  /** 完整 URL 路径（含祖先段），全局唯一；移动/重命名不改 URL */
+  slug: string;
+  sortOrder: number;
+  documentId: number | null;
+  /** 0=草稿 / 1=已发布 */
+  published: number;
+  description: string;
+  faqJson: string | null;
+  deletedAt: string | null;
+  /** 乐观锁版本号 */
+  revision: number;
+  /** 文档节点为 /wiki/<slug>/，目录为 null */
+  url: string | null;
+  createTime: string;
+  updateTime: string;
+  children?: KBNodeItem[];
+};
+
+export type KBNodeCreate = {
+  parentId?: number | null;
+  nodeType: KBNodeType;
+  title: string;
+  slug: string;
+  sortOrder?: number;
+  documentId?: number | null;
+  description?: string;
+  faqJson?: string | null;
+  published?: number;
+};
+
+export type KBNodeUpdate = {
+  title?: string;
+  slug?: string;
+  description?: string;
+  faqJson?: string | null;
+  published?: number;
+  revision?: number;
+};
+
+/** 整树 JSON；includeDeleted=1 时包含回收站节点 */
+export const getKBNodeTree = (includeDeleted = false) => {
+  return http.request<{ items: KBNodeItem[] }>("get", "/api/kb/admin/nodes/tree", {
+    params: includeDeleted ? { includeDeleted: 1 } : {}
+  });
+};
+
+export const createKBNode = (data: KBNodeCreate) => {
+  return http.request<KBNodeItem>("post", "/api/kb/admin/nodes", { data });
+};
+
+export const getKBNode = (id: number) => {
+  return http.request<KBNodeItem>("get", `/api/kb/admin/nodes/${id}`);
+};
+
+export const updateKBNode = (id: number, data: KBNodeUpdate) => {
+  return http.request<KBNodeItem>("put", `/api/kb/admin/nodes/${id}`, { data });
+};
+
+/** 移动：只改 parentId + sortOrder，URL 不变、零 Embedding */
+export const moveKBNode = (
+  id: number,
+  data: { parentId: number | null; sortOrder: number; revision?: number }
+) => {
+  return http.request<KBNodeItem>("put", `/api/kb/admin/nodes/${id}/move`, { data });
+};
+
+export const sortKBNode = (
+  id: number,
+  data: { sortOrder: number; revision?: number }
+) => {
+  return http.request<KBNodeItem>("put", `/api/kb/admin/nodes/${id}/sort`, { data });
+};
+
+export const publishKBNode = (
+  id: number,
+  data: { published: number; revision?: number }
+) => {
+  return http.request<KBNodeItem>("put", `/api/kb/admin/nodes/${id}/publish`, { data });
+};
+
+/** 整支软删除进回收站，返回受影响节点/文档数 */
+export const deleteKBNode = (id: number) => {
+  return http.request<{ deletedNodes: number; affectedDocuments: number }>(
+    "delete",
+    `/api/kb/admin/nodes/${id}`
+  );
+};
+
+/** 从回收站恢复整支（从 content_md 重新摄入，一次 Embedding） */
+export const restoreKBNode = (id: number) => {
+  return http.request<{ restoredNodes: number; affectedDocuments: number }>(
+    "post",
+    `/api/kb/admin/nodes/${id}/restore`
+  );
+};
+
+/** 复制到目标目录：整棵子树 + 切片/向量/FTS 直接复制，不调 Embedding API */
+export const copyKBNode = (
+  id: number,
+  data: { targetParentId: number | null; slug?: string }
+) => {
+  return http.request<{ copiedNodes: number; rootId: number | null; url: string }>(
+    "post",
+    `/api/kb/admin/nodes/${id}/copy`,
+    { data }
   );
 };
 

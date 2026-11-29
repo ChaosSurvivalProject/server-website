@@ -9,10 +9,11 @@
 
 管理接口（require_admin，包络正常）：
   GET    /kb/admin/documents              分页列表（page/pageSize/sourceType）
+  GET    /kb/admin/documents/{id}         文档详情（属性面板读取完整字段，FLPR-75）
   POST   /kb/admin/documents              手动新增（同步切片 + Embedding）
   POST   /kb/admin/documents/upload       文档上传（PDF / DOCX / PPTX / MD / TXT → Markdown 入库 + 原件留存）
-  GET    /kb/admin/documents/{id}/download 下载上传的原始文件（wiki 来源拒绝）
-  DELETE /kb/admin/documents/{id}         删除（wiki 来源拒绝，走同步脚本）
+  GET    /kb/admin/documents/{id}/download 下载上传的原始文件（无原件时 404）
+  DELETE /kb/admin/documents/{id}         删除独立文档（归属文档树的文档请删节点）
   GET    /kb/admin/documents/{id}/chunks  切片预览
   POST   /kb/admin/documents/{id}/reindex 重建（幂等：先删后建）
   GET    /kb/admin/stats                  统计（文档/切片/索引版本/维度一致性）
@@ -30,6 +31,7 @@ import io
 import json
 import logging
 import re
+import shutil
 import time
 import uuid
 from collections import defaultdict, deque
@@ -51,6 +53,7 @@ from .crud import _TZ as BEIJING_TZ
 from .database import (
     KBChunk,
     KBDocument,
+    KBNode,
     KBMcpServer,
     KBMcpTool,
     KBToolConfig,
@@ -167,10 +170,21 @@ class ChatRequest(BaseModel):
 
 
 class KBDocumentCreate(BaseModel):
+    """FLPR-76：正文写入请求。nodeId 指向文档树中的文档节点；不传则新建根节点文档。
+
+    publish 语义与 kb_nodes.published 一致：true=已发布（上传即上线可视化页面），
+    false=仅入库不公开（草稿），对应方案 §5.5 的可选发布开关。
+    """
+
     model_config = ConfigDict(populate_by_name=True)
 
+    node_id: Optional[int] = Field(default=None, alias="nodeId")
     title: str = Field(..., min_length=1, max_length=255)
     content: str = Field(..., min_length=1)
+    slug: Optional[str] = Field(default=None, max_length=512)
+    description: str = Field(default="", max_length=500)
+    publish: bool = Field(default=True)
+    revision: Optional[int] = Field(default=None, ge=0)
 
 
 class KBDocumentOut(BaseModel):
@@ -178,10 +192,13 @@ class KBDocumentOut(BaseModel):
 
     id: int
     title: str
+    node_id: Optional[int] = Field(default=None, alias="nodeId")
     source_type: str = Field(..., alias="sourceType")
     source_path: str = Field(default="", alias="sourcePath")
     content_hash: str = Field(default="", alias="contentHash")
-    # FLPR-67：文档类型（默认 markdown）与上传原件文件名（wiki / 手动粘贴为空）
+    # FLPR-76：SSR 用的原始 Markdown，供后台编辑器回显（仅管理接口，包络正常）
+    content_md: str = Field(default="", alias="contentMd")
+    # FLPR-67：文档类型（默认 markdown）与上传原件文件名（手动粘贴为空）
     doc_type: str = Field(default="markdown", alias="docType")
     original_filename: str = Field(default="", alias="originalFilename")
     status: str = Field(default="ready")
@@ -212,12 +229,17 @@ class KBStatsOut(BaseModel):
     embed_dim: Optional[int] = Field(default=None, alias="embedDim")   # 库内记录的维度
     config_dim: int = Field(..., alias="configDim")                    # 当前配置 KB_EMBED_DIM
     embed_model: str = Field(default="", alias="embedModel")
+    actual_dims: dict[str, int] = Field(default_factory=dict, alias="actualDims")  # 全库实际切片维度分布
     total_chars: int = Field(..., alias="totalChars")
     vector_enabled: bool = Field(..., alias="vectorEnabled")
 
 
-def _doc_out(doc: KBDocument) -> dict:
-    return KBDocumentOut.model_validate(doc).model_dump(by_alias=True)
+def _doc_out(doc: KBDocument, *, include_content: bool = True) -> dict:
+    data = KBDocumentOut.model_validate(doc).model_dump(by_alias=True)
+    if not include_content:
+        # 分页列表不回传整篇正文，避免 N 篇 Markdown 撑大响应；详情 / 编辑需要时再取
+        data["contentMd"] = ""
+    return data
 
 
 def _envelope(data) -> dict:
@@ -279,7 +301,7 @@ async def bump_index_version(db: AsyncSession) -> None:
     )
 
 
-# ── 摄入 / 删除（管理接口与 wiki 文档重建共用） ──────────────────
+# ── 摄入 / 删除（管理接口与文档树重建共用） ──────────────────────
 
 
 async def _delete_chunks_only(db: AsyncSession, doc: KBDocument) -> None:
@@ -307,12 +329,18 @@ async def _ingest_document(
     content: str,
     content_hash: str = "",
     doc_type: str = "markdown",
+    content_md: Optional[str] = None,
+    node_id: Optional[int] = None,
 ) -> KBDocument:
     """清洗 → 切片 → Embedding → 落库（kb_documents / kb_chunks / kb_chunks_fts）。
 
     doc=None 时新建文档行，否则在原文档行上重建（幂等：先删后建）；
     doc_type 仅新建时写入（重建沿用原值，避免误清上传文档的类型）。
     Embedding 失败：文档行 status='failed' + error_message 落库，不写切片。
+
+    FLPR-76：content_md（SSR 用的原始 Markdown）与 node_id（文档树归属）在本函数
+    的同一次事务内写入，避免「正文入库存了、节点关联却分两次提交」。不传则保持原值，
+    兼容旧调用方（reindex / 回收站恢复）。Embedding 管线本身一行未改。
     """
     cleaned = kb_ingest.clean_markdown(content)
     pieces = kb_ingest.chunk_markdown(cleaned) if cleaned else []
@@ -333,6 +361,8 @@ async def _ingest_document(
                 source_type=source_type,
                 source_path=source_path,
                 content_hash=content_hash,
+                content_md=content_md or "",
+                node_id=node_id,
                 doc_type=doc_type,
                 status="failed",
                 error_message=str(e)[:2000],
@@ -344,6 +374,10 @@ async def _ingest_document(
             db.add(doc)
         else:
             await _delete_chunks_only(db, doc)
+            if content_md is not None:
+                doc.content_md = content_md
+            if node_id is not None:
+                doc.node_id = node_id
             doc.status = "failed"
             doc.error_message = str(e)[:2000]
             doc.chunk_count = 0
@@ -358,6 +392,8 @@ async def _ingest_document(
             title=title[:255],
             source_type=source_type,
             source_path=source_path,
+            content_md=content_md or "",
+            node_id=node_id,
             doc_type=doc_type,
             create_time=now,
             update_time=now,
@@ -366,6 +402,10 @@ async def _ingest_document(
         await db.flush()
     else:
         await _delete_chunks_only(db, doc)
+        if content_md is not None:
+            doc.content_md = content_md
+        if node_id is not None:
+            doc.node_id = node_id
         doc.update_time = now
     doc.title = title[:255]
     doc.source_type = source_type
@@ -401,6 +441,129 @@ async def _ingest_document(
     await bump_index_version(db)
     await db.commit()
     await db.refresh(doc)
+    return doc
+
+
+# ── FLPR-76：正文写入统一入口（挂节点 + content_hash 判重跳过 Embedding）──
+# 层级与正文分表：这里只负责「正文」这一半；新建目录 / 重命名 / 拖拽 / 发布切换
+# 仍走 /admin/nodes*（只写 kb_nodes、零 Embedding）。本入口供「新增 / 编辑正文」与
+# 「上传 Office 解析后入库」共用，保证可视化页面与 RAG 读的是同一份正文与切片。
+
+
+async def _resolve_write_node(
+    db: AsyncSession,
+    *,
+    node_id: Optional[int],
+    title: str,
+    slug: Optional[str],
+    published: int,
+) -> tuple[KBNode, bool]:
+    """定位正文要挂到的文档节点；node_id 为空时在根下新建文档节点。
+
+    返回 (node, created)。后台编辑流程先由文档树 API 建好节点，再带 nodeId 写正文；
+    新建分支只用于「无 nodeId 直接调用本 API」的兼容场景（旧调用方 / 通用上传入口）。
+    """
+    if node_id is not None:
+        node = await _get_node(db, node_id)
+        if node.node_type != "doc":
+            raise HTTPException(status_code=400, detail="正文只能写入文档节点")
+        if node.deleted_at:
+            raise HTTPException(status_code=400, detail="回收站中的节点不能编辑正文")
+        return node, False
+
+    now = _now_iso()
+    raw_slug = (slug or "").strip() or f"manual/doc-{uuid.uuid4().hex[:12]}"
+    node = KBNode(
+        parent_id=None,
+        node_type="doc",
+        title=title[:255],
+        slug=await _ensure_unique_slug(db, raw_slug),
+        sort_order=0,
+        published=published,
+        description="",
+        create_time=now,
+        update_time=now,
+    )
+    db.add(node)
+    await db.flush()
+    return node, True
+
+
+async def _write_document_to_node(
+    db: AsyncSession,
+    *,
+    node: KBNode,
+    title: str,
+    content: str,
+    slug: str,
+    description: str,
+    published: int,
+    revision: Optional[int],
+    doc_type: str = "markdown",
+) -> KBDocument:
+    """正文写入单一入口：hash 判重 → 复用 _ingest_document → 同事务更新 kb_nodes。
+
+    - 正文未变（hash 一致且上次入库成功）：零 Embedding 调用、不 bump index_version；
+      只提交 kb_nodes 元数据与 content_md 补齐（如迁移前遗留的空正文）。
+    - 正文变化：调用 _ingest_document 完成 clean → chunk → embed → 落库（含
+      index_version 自增），节点元数据在调用前写入，由其事务一次提交完成。
+    """
+    if revision is not None and revision != node.revision:
+        raise HTTPException(status_code=409, detail="节点已被他人修改，请刷新后重试")
+
+    content_hash = hashlib.md5(content.encode("utf-8")).hexdigest()
+    doc = None
+    if node.document_id:
+        doc = (
+            await db.execute(select(KBDocument).where(KBDocument.id == node.document_id))
+        ).scalar_one_or_none()
+    if doc is None:
+        doc = (
+            await db.execute(select(KBDocument).where(KBDocument.node_id == node.id))
+        ).scalar_one_or_none()
+
+    now = _now_iso()
+    node.title = title[:255]
+    node.slug = await _ensure_unique_slug(db, slug, exclude_id=node.id)
+    node.description = description[:500]
+    node.published = published
+    node.revision += 1
+    node.update_time = now
+
+    unchanged = (
+        doc is not None
+        and doc.status == "ready"
+        and doc.chunk_count > 0
+        and doc.content_hash == content_hash
+    )
+    if unchanged:
+        # 判重命中：沿用 kb_sync.py 思路，正文没变就一次 Embedding 都不调
+        if not doc.content_md:
+            doc.content_md = content
+        doc.title = node.title
+        doc.update_time = now
+        await db.commit()
+        await db.refresh(node)
+        await db.refresh(doc)
+        return doc
+
+    doc = await _ingest_document(
+        db,
+        doc=doc,
+        title=title,
+        source_type="manual",
+        source_path="",
+        content=content,
+        content_hash=content_hash,
+        doc_type=doc_type,
+        content_md=content,
+        node_id=node.id,
+    )
+    # _ingest_document 已在同一事务提交正文 / 切片 / 节点元数据；这里只回填 document_id
+    if node.document_id != doc.id:
+        node.document_id = doc.id
+        await db.commit()
+    await db.refresh(node)
     return doc
 
 
@@ -755,7 +918,7 @@ async def admin_list_documents(
     total_pages = (total + pageSize - 1) // pageSize if pageSize else 0
     return _envelope(
         {
-            "items": [_doc_out(doc) for doc in items],
+            "items": [_doc_out(doc, include_content=False) for doc in items],
             "page": page,
             "pageSize": pageSize,
             "total": total,
@@ -766,20 +929,45 @@ async def admin_list_documents(
     )
 
 
+@router.get("/admin/documents/{document_id}")
+async def admin_get_document(
+    document_id: int,
+    db: AsyncSession = Depends(get_db),
+    _admin=Depends(require_admin),
+):
+    """文档详情（管理员）：后台文件树属性面板按 documentId 读取完整字段（FLPR-75）。"""
+    doc = (
+        await db.execute(select(KBDocument).where(KBDocument.id == document_id))
+    ).scalar_one_or_none()
+    if doc is None:
+        raise HTTPException(status_code=404, detail="文档不存在")
+    return _envelope(_doc_out(doc))
+
+
 @router.post("/admin/documents")
 async def admin_create_document(
     req: KBDocumentCreate,
     db: AsyncSession = Depends(get_db),
     _admin=Depends(require_admin),
 ):
-    """手动新增知识（同步切片 + Embedding，1-3s；admin 前端同步等待）。"""
-    doc = await _ingest_document(
+    """在文档树节点上新增 / 更新正文（切片 + Embedding，1-3s；admin 同步等待）。
+
+    FLPR-76：接收 {nodeId, title, content, slug, description, publish}，走统一写入
+    入口挂节点；正文 hash 未变时零 Embedding，页面即时可访问、服务端无需重启。
+    """
+    published = 1 if req.publish else 0
+    node, _created = await _resolve_write_node(
+        db, node_id=req.node_id, title=req.title.strip(), slug=req.slug, published=published
+    )
+    doc = await _write_document_to_node(
         db,
-        doc=None,
+        node=node,
         title=req.title.strip(),
-        source_type="manual",
         content=req.content,
-        content_hash=hashlib.md5(req.content.encode("utf-8")).hexdigest(),
+        slug=(req.slug or node.slug).strip(),
+        description=req.description,
+        published=published,
+        revision=req.revision,
     )
     return _envelope(_doc_out(doc))
 
@@ -1012,17 +1200,54 @@ def _delete_original_file(doc: KBDocument) -> None:
         logger.warning("删除知识库原件失败：%s", path)
 
 
+@router.post("/admin/documents/parse")
+async def admin_parse_document(
+    file: UploadFile = File(...),
+    db: AsyncSession = Depends(get_db),
+    _admin=Depends(require_admin),
+):
+    """仅解析上传文件为 Markdown，不写库、不挂节点（新建文档弹窗用）。
+
+    复用与「上传即入库」完全相同的魔数校验与解析器（PDF / DOCX / PPTX / MD / TXT），
+    返回 {contentMd, title, docType}；前端拿到正文后随「创建」一起写入，避免先建空节点。
+    FormData 必须显式 Content-Type: multipart/form-data。
+    """
+    max_bytes = max(1, KB.upload_max_mb) * 1024 * 1024
+    data, filename, ext, text = await _read_upload_file(file, max_bytes)
+    if ext == ".pdf":
+        markdown = _parse_pdf(data)
+    elif ext == ".docx":
+        markdown = _parse_docx(data)
+    elif ext == ".pptx":
+        markdown = _parse_pptx(data)
+    else:
+        markdown = text
+    return _envelope(
+        {
+            "contentMd": markdown,
+            "title": Path(filename).stem[:255],
+            "docType": _DOC_TYPE_BY_EXT[ext],
+        }
+    )
+
+
 @router.post("/admin/documents/upload")
 async def admin_upload_document(
     file: UploadFile = File(...),
     title: str = Form(default=""),
+    nodeId: Optional[int] = Form(default=None),
+    slug: Optional[str] = Form(default=None),
+    description: str = Form(default=""),
+    publish: bool = Form(default=True),
+    revision: Optional[int] = Form(default=None),
     db: AsyncSession = Depends(get_db),
     _admin=Depends(require_admin),
 ):
-    """上传文档（登录管理员）：解析为 Markdown 后复用摄入管线入 manual 库。
+    """上传文档并挂到节点：PDF / DOCX / PPTX / MD / TXT 解析为 Markdown 后走写入入口。
 
-    FormData 必须显式 Content-Type: multipart/form-data；doc_type 由后缀推导，
-    原始文件落 KB.upload_dir/kb/YYYYMM/ 并记录相对路径与原始文件名。
+    FLPR-76：解析结果与手动粘贴共用 _write_document_to_node —— 上传即上线可视化页面
+    （publish=false 仅入库不公开）。doc_type 由后缀推导，原始文件单独落盘并保留下载。
+    FormData 必须显式 Content-Type: multipart/form-data。
     """
     max_bytes = max(1, KB.upload_max_mb) * 1024 * 1024
     data, filename, ext, text = await _read_upload_file(file, max_bytes)
@@ -1036,17 +1261,24 @@ async def admin_upload_document(
     else:
         markdown = text
 
-    doc = await _ingest_document(
+    doc_title = (title.strip() or Path(filename).stem)[:255]
+    published = 1 if publish else 0
+    node, created = await _resolve_write_node(
+        db, node_id=nodeId, title=doc_title, slug=slug, published=published
+    )
+    doc = await _write_document_to_node(
         db,
-        doc=None,
-        title=(title.strip() or Path(filename).stem)[:255],
-        source_type="manual",
+        node=node,
+        title=doc_title,
         content=markdown,
-        content_hash=hashlib.md5(markdown.encode("utf-8")).hexdigest(),
+        slug=(slug or node.slug).strip(),
+        description=description,
+        published=published,
+        revision=revision,
         doc_type=doc_type,
     )
 
-    # 原始文件与入库 Markdown 分开存放；落盘失败则回滚刚建的文档行，避免半状态
+    # 原始文件与入库 Markdown 分开存放；落盘失败则回滚文档行，避免半状态
     sub_dir = datetime.now(BEIJING_TZ).strftime("%Y%m")
     target_dir = KB.upload_dir / "kb" / sub_dir
     rel_path = f"kb/{sub_dir}/{doc.id}_{uuid.uuid4().hex}{ext}"
@@ -1057,6 +1289,12 @@ async def admin_upload_document(
         logger.error("知识库文档「%s」原始文件落盘失败：%s", doc.title, e)
         await _delete_chunks_only(db, doc)
         await db.delete(doc)
+        if created:
+            await db.delete(node)
+        else:
+            node.document_id = None
+            node.revision += 1
+            node.update_time = _now_iso()
         await bump_index_version(db)
         await db.commit()
         raise HTTPException(status_code=500, detail="原始文件存储失败，请稍后重试") from e
@@ -1076,15 +1314,13 @@ async def admin_download_document(
 ):
     """下载上传的原始文件（登录管理员）：按文档 id 关联，带原始文件名。
 
-    wiki 来源没有原始文件，直接 400；路径基于 KB.upload_dir 解析并校验无穿越。
+    没有原件的文档直接 404；路径基于 KB.upload_dir 解析并校验无穿越。
     """
     doc = (
         await db.execute(select(KBDocument).where(KBDocument.id == document_id))
     ).scalar_one_or_none()
     if doc is None:
         raise HTTPException(status_code=404, detail="文档不存在")
-    if doc.source_type == "wiki":
-        raise HTTPException(status_code=400, detail="wiki 来源文档不提供原始文件下载")
     if not doc.original_path:
         raise HTTPException(status_code=404, detail="该文档没有上传的原始文件")
 
@@ -1111,15 +1347,15 @@ async def admin_delete_document(
     db: AsyncSession = Depends(get_db),
     _admin=Depends(require_admin),
 ):
-    """删除文档；wiki 来源拒绝（保持 wiki 为单一数据源，否则下次同步又被建回来）。"""
+    """删除独立文档；归属文档树的文档请走节点删除（整支软删除进回收站）。"""
     doc = (
         await db.execute(select(KBDocument).where(KBDocument.id == document_id))
     ).scalar_one_or_none()
     if doc is None:
         raise HTTPException(status_code=404, detail="文档不存在")
-    if doc.source_type == "wiki":
+    if doc.node_id is not None:
         raise HTTPException(
-            status_code=400, detail="wiki 来源文档由同步脚本维护，请在服务器上执行 kb_sync.py 增删"
+            status_code=400, detail="该文档归属知识库文档树，请在文档树中删除对应节点"
         )
     await _delete_chunks_only(db, doc)
     _delete_original_file(doc)
@@ -1164,10 +1400,9 @@ async def admin_reindex_document(
 ):
     """重建（幂等：先删后建）。
 
-    - wiki 来源：从 wiki 源文件整篇重建（重新切片 + 重新 Embedding）；
-      源文件缺失时 400，提示走 kb_sync.py。
-    - manual 来源：原文未存储，无法重新切片 → 只重建向量（按现有切片重新 Embedding），
-      切片数不变。
+    - 有原始正文（content_md）：从正文整篇重建（重新切片 + Embedding）；正文是唯一
+      真相源，迁移后的存量文档同样适用。
+    - 无正文：只重建向量（按现有切片重新 Embedding），切片数不变。
     """
     doc = (
         await db.execute(select(KBDocument).where(KBDocument.id == document_id))
@@ -1175,28 +1410,16 @@ async def admin_reindex_document(
     if doc is None:
         raise HTTPException(status_code=404, detail="文档不存在")
 
-    if doc.source_type == "wiki":
-        base_dir = KB.wiki_dir.resolve()
-        file_path = (base_dir / doc.source_path).resolve()
-        try:
-            file_path.relative_to(base_dir)  # 防路径穿越
-        except ValueError:
-            raise HTTPException(status_code=400, detail="wiki 源路径非法")
-        if not file_path.is_file():
-            raise HTTPException(
-                status_code=400,
-                detail=f"wiki 源文件不存在（{doc.source_path}），无法重建，请使用 kb_sync.py",
-            )
-        raw = file_path.read_text(encoding="utf-8", errors="replace")
-        content_hash = hashlib.md5(file_path.read_bytes()).hexdigest()
+    if (doc.content_md or "").strip():
+        raw = doc.content_md
         doc = await _ingest_document(
             db,
             doc=doc,
             title=doc.title,
-            source_type="wiki",
+            source_type=doc.source_type,
             source_path=doc.source_path,
             content=raw,
-            content_hash=content_hash,
+            content_hash=hashlib.md5(raw.encode("utf-8")).hexdigest(),
             doc_type=doc.doc_type,
         )
         return _envelope(_doc_out(doc))
@@ -1236,12 +1459,46 @@ async def admin_reindex_document(
     return _envelope(_doc_out(doc))
 
 
+async def _actual_dim_report(db: AsyncSession) -> dict:
+    """全库实际切片维度体检（float32 BLOB：维度 = length(embedding) // 4）。
+
+    键为维度字符串（供 JSON），值为切片数；非 4 字节对齐的脏 BLOB 记为 -1。
+    与 kb_migrate.chunk_dim_report 同口径，是 dimConsistent 的验收依据。
+    """
+    rows = (
+        await db.execute(
+            text(
+                "SELECT length(embedding), COUNT(*) FROM kb_chunks "
+                "WHERE embedding IS NOT NULL GROUP BY length(embedding)"
+            )
+        )
+    ).fetchall()
+    dims: dict[str, int] = {}
+    for nbytes, count in rows:
+        n = int(nbytes)
+        dim = -1 if n % 4 else n // 4
+        key = str(dim)
+        dims[key] = dims.get(key, 0) + int(count)
+    null_vectors = int(
+        (
+            await db.execute(text("SELECT COUNT(*) FROM kb_chunks WHERE embedding IS NULL"))
+        ).scalar_one()
+    )
+    return {"dims": dims, "null_vectors": null_vectors}
+
+
 @router.get("/admin/stats")
 async def admin_stats(
     db: AsyncSession = Depends(get_db),
     _admin=Depends(require_admin),
 ):
-    """文档数 / 切片数 / 索引版本 / 维度一致性 / 总字符数。"""
+    """文档数 / 切片数 / 索引版本 / 维度一致性 / 总字符数。
+
+    dimConsistent 以「全库实际切片维度 + 库内模型名」为准（FLPR-73）：
+    embed_model 缺失不再回落配置值，模型名/维度任一不一致即标红，作为迁移验收依据。
+    """
+    # 迁移重建写回 kb_settings 后，运行中的进程即时恢复向量检索（无需重启）
+    await kb_index.refresh_vector_available(db)
     document_count = (
         await db.execute(select(func.count()).select_from(KBDocument))
     ).scalar_one()
@@ -1253,17 +1510,27 @@ async def admin_stats(
     ).scalar_one()
     index_version = await _get_setting(db, "index_version") or "0"
     embed_dim_setting = await _get_setting(db, "embed_dim")
-    embed_model_setting = await _get_setting(db, "embed_model") or KB.embed_model
-    dim_consistent = embed_dim_setting is None or embed_dim_setting == str(KB.embed_dim)
+    embed_model_setting = await _get_setting(db, "embed_model")
+    dim_report = await _actual_dim_report(db)
+    dim_consistent = (
+        bool(embed_model_setting)
+        and embed_model_setting == KB.embed_model
+        and embed_dim_setting is not None
+        and str(embed_dim_setting).strip().lstrip("-").isdigit()
+        and int(embed_dim_setting) == KB.embed_dim
+        and dim_report["null_vectors"] == 0
+        and all(int(dim) == KB.embed_dim for dim in dim_report["dims"])
+    )
     return _envelope(
         KBStatsOut(
             document_count=document_count,
             chunk_count=chunk_count,
             index_version=index_version,
             dim_consistent=dim_consistent,
-            embed_dim=int(embed_dim_setting) if embed_dim_setting else None,
+            embed_dim=int(embed_dim_setting) if embed_dim_setting and str(embed_dim_setting).lstrip("-").isdigit() else None,
             config_dim=KB.embed_dim,
-            embed_model=embed_model_setting,
+            embed_model=embed_model_setting or "",
+            actual_dims=dim_report["dims"],
             total_chars=int(total_chars),
             vector_enabled=KB.vector_enabled and kb_index.vector_available and fts_available,
         ).model_dump(by_alias=True)
@@ -2216,6 +2483,718 @@ def _safe_json(raw: str):
         return raw
 
 
+# ── 知识库文档树 / 导航 / 搜索（FLPR-71，§5.3 / §5.4 / §5.8）────────
+# 本期单树：不出现 多库标识列 / 知识库切换 / 多库隔离抽象。树操作只写 kb_nodes，
+# 零 Embedding；只有「恢复」从 content_md 重新摄入时产生一次 Embedding。
+
+_NODE_MAX_DEPTH = 5
+
+
+class _NodeCreate(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    parent_id: Optional[int] = Field(default=None, alias="parentId")
+    node_type: Literal["folder", "doc"] = Field(default="folder", alias="nodeType")
+    title: str = Field(..., min_length=1, max_length=255)
+    slug: str = Field(..., min_length=1, max_length=512)
+    sort_order: int = Field(default=0, alias="sortOrder")
+    document_id: Optional[int] = Field(default=None, alias="documentId")
+    description: str = Field(default="", max_length=500)
+    faq_json: Optional[str] = Field(default=None, alias="faqJson")
+    published: int = Field(default=1, ge=0, le=1)
+
+
+class _NodeUpdate(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    title: Optional[str] = Field(default=None, min_length=1, max_length=255)
+    slug: Optional[str] = Field(default=None, min_length=1, max_length=512)
+    description: Optional[str] = Field(default=None, max_length=500)
+    faq_json: Optional[str] = Field(default=None, alias="faqJson")
+    published: Optional[int] = Field(default=None, ge=0, le=1)
+    revision: Optional[int] = Field(default=None, ge=0)
+
+
+class _NodeMove(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    parent_id: Optional[int] = Field(default=None, alias="parentId")
+    sort_order: int = Field(default=0, alias="sortOrder")
+    revision: Optional[int] = Field(default=None, ge=0)
+
+
+class _NodeSort(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    sort_order: int = Field(default=0, alias="sortOrder")
+    revision: Optional[int] = Field(default=None, ge=0)
+
+
+class _NodePublish(BaseModel):
+    published: int = Field(..., ge=0, le=1)
+    revision: Optional[int] = Field(default=None, ge=0)
+
+
+class _NodeCopy(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    target_parent_id: Optional[int] = Field(default=None, alias="targetParentId")
+    slug: Optional[str] = Field(default=None, max_length=512)
+
+
+def _node_out(n: KBNode) -> dict:
+    return {
+        "id": n.id,
+        "parentId": n.parent_id,
+        "nodeType": n.node_type,
+        "title": n.title,
+        "slug": n.slug,
+        "sortOrder": n.sort_order,
+        "documentId": n.document_id,
+        "published": n.published,
+        "description": n.description,
+        "faqJson": n.faq_json,
+        "deletedAt": n.deleted_at,
+        "revision": n.revision,
+        "url": f"/wiki/{n.slug}/" if n.node_type == "doc" else None,
+        "createTime": n.create_time,
+        "updateTime": n.update_time,
+    }
+
+
+def _check_node_slug(raw: str) -> str:
+    slug = (raw or "").strip().strip("/")
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9\-/_.]*", slug):
+        raise HTTPException(
+            status_code=400,
+            detail="slug 只能包含字母、数字、横线、下划线、点与斜杠，且以字母或数字开头",
+        )
+    if "//" in slug:
+        raise HTTPException(status_code=400, detail="slug 不能包含连续的斜杠")
+    return slug
+
+
+async def _get_node(db: AsyncSession, node_id: int) -> KBNode:
+    node = (await db.execute(select(KBNode).where(KBNode.id == node_id))).scalar_one_or_none()
+    if node is None:
+        raise HTTPException(status_code=404, detail="节点不存在")
+    return node
+
+
+async def _ensure_unique_slug(
+    db: AsyncSession, slug: str, *, exclude_id: Optional[int] = None
+) -> str:
+    base = _check_node_slug(slug)
+    candidate, suffix = base, 2
+    while True:
+        stmt = select(KBNode.id).where(KBNode.slug == candidate)
+        if exclude_id is not None:
+            stmt = stmt.where(KBNode.id != exclude_id)
+        if (await db.execute(stmt.limit(1))).first() is None:
+            return candidate
+        candidate = f"{base}-{suffix}"
+        suffix += 1
+
+
+async def _subtree_ids(db: AsyncSession, root_id: int) -> list[int]:
+    rows = (
+        await db.execute(
+            text(
+                "WITH RECURSIVE sub(id) AS ("
+                " SELECT id FROM kb_nodes WHERE id = :root"
+                " UNION ALL"
+                " SELECT n.id FROM kb_nodes n JOIN sub s ON n.parent_id = s.id"
+                ") SELECT id FROM sub"
+            ),
+            {"root": root_id},
+        )
+    ).scalars().all()
+    return list(rows)
+
+
+async def _node_depth(db: AsyncSession, node_id: int) -> int:
+    cur = await _get_node(db, node_id)
+    depth = 0
+    while cur.parent_id is not None and depth <= _NODE_MAX_DEPTH:
+        parent = (
+            await db.execute(select(KBNode).where(KBNode.id == cur.parent_id))
+        ).scalar_one_or_none()
+        if parent is None:
+            break
+        depth += 1
+        cur = parent
+    return depth
+
+
+async def _subtree_max_depth(db: AsyncSession, root_id: int) -> int:
+    value = (
+        await db.execute(
+            text(
+                "WITH RECURSIVE sub(id, depth) AS ("
+                " SELECT id, 0 FROM kb_nodes WHERE id = :root"
+                " UNION ALL"
+                " SELECT n.id, s.depth + 1 FROM kb_nodes n JOIN sub s ON n.parent_id = s.id"
+                ") SELECT COALESCE(MAX(depth), 0) FROM sub"
+            ),
+            {"root": root_id},
+        )
+    ).scalar()
+    return int(value or 0)
+
+
+def _check_revision(req, node: KBNode) -> None:
+    """乐观锁：带 revision 且不等于库中值时拒绝（409），避免并发覆盖。"""
+    revision = getattr(req, "revision", None)
+    if revision is not None and revision != node.revision:
+        raise HTTPException(status_code=409, detail="节点已被他人修改，请刷新后重试")
+
+
+@router.get("/nav")
+async def public_kb_nav(db: AsyncSession = Depends(get_db)):
+    """公开侧边栏导航树（递归 CTE，过滤整支 deleted_at 与草稿，§5.8）。"""
+    from .kb_view import build_nav
+
+    return _envelope({"items": await build_nav(db)})
+
+
+@router.get("/search")
+async def public_kb_search(
+    q: str = Query(default="", max_length=200),
+    limit: int = Query(default=10, ge=1, le=50),
+    db: AsyncSession = Depends(get_db),
+):
+    """站内搜索：FTS5 全文检索（与客服同索引）为主 + LIKE 兜底 + 标题召回。
+
+    - 主路 FTS5 trigram MATCH，按 rank 相关度排序；短查询/无命中时降级 LIKE（多关键字 AND）；
+    - 只返回已发布且未软删除的文档（manual 草稿无 node，不会出现在公开搜索）；
+    - 按文档聚合（同一 slug 只回一个最佳命中片段），标题完全匹配 > 标题包含 > 其余；
+    - 返回 keywords 供前端逐条高亮命中的关键词。
+    """
+    query = (q or "").strip()
+    keywords = [k for k in re.split(r"[\s,，、]+", query) if k][:6]
+    if not keywords:
+        return _envelope({"items": [], "query": q, "keywords": []})
+
+    def like_of(s: str) -> str:
+        return "%" + re.sub(r"([%_\\])", r"\\\1", s[:80]) + "%"
+
+    published = "n.id IS NOT NULL AND n.published = 1 AND n.deleted_at IS NULL"
+    cols = "SELECT c.id, c.heading, c.content, d.title, n.slug, n.title "
+    rows = []
+    # 1) 全文检索主路：FTS5 trigram，与客服共享索引
+    match_query = kb_retrieve.build_match_query(query)
+    if match_query and fts_available:
+        rows = (
+            await db.execute(
+                text(
+                    cols
+                    + "FROM kb_chunks_fts f "
+                    + "JOIN kb_chunks c ON c.id = f.rowid "
+                    + "JOIN kb_documents d ON d.id = c.document_id "
+                    + "JOIN kb_nodes n ON n.id = d.node_id "
+                    + "WHERE kb_chunks_fts MATCH :q AND " + published + " "
+                    + "ORDER BY rank LIMIT :k"
+                ),
+                {"q": match_query, "k": limit * 8},
+            )
+        ).all()
+    # 2) LIKE 兜底：短查询（<3 字符，trigram 无法匹配）或 FTS 无命中时，多关键字 AND
+    if not rows:
+        clauses = []
+        params: dict[str, str] = {}
+        for i, kw in enumerate(keywords):
+            p = f"kw{i}"
+            params[p] = like_of(kw)
+            clauses.append(
+                f"(d.title LIKE :{p} ESCAPE '\\' OR n.title LIKE :{p} ESCAPE '\\' "
+                f"OR c.heading LIKE :{p} ESCAPE '\\' OR c.content LIKE :{p} ESCAPE '\\')"
+            )
+        rows = (
+            await db.execute(
+                text(
+                    cols
+                    + "FROM kb_chunks c "
+                    + "JOIN kb_documents d ON d.id = c.document_id "
+                    + "JOIN kb_nodes n ON n.id = d.node_id "
+                    + "WHERE " + published + " AND " + " AND ".join(clauses) + " "
+                    + "ORDER BY n.id, c.id LIMIT :k"
+                ),
+                {**params, "k": limit * 8},
+            )
+        ).all()
+
+    # 按文档聚合：同一 slug 只保留首个命中片段；标题优先用节点标题（与侧栏一致）
+    seen: set[str] = set()
+    items = []
+    for row in rows:
+        slug = row[4] or ""
+        if slug in seen:
+            continue
+        seen.add(slug)
+        snippet = re.sub(r"\s+", " ", row[2] or "").strip()[:240]
+        items.append(
+            {
+                "id": row[0],
+                "heading": row[1] or "",
+                "content": snippet,
+                "title": row[5] or row[3] or "",
+                "url": f"/wiki/{slug}/",
+            }
+        )
+
+    # 3) 标题召回：正文无命中但标题命中的文档补进来（如搜「进服指南」正文只写「进服教程」）
+    title_rows = (
+        await db.execute(
+            text(
+                "SELECT c.id, c.heading, c.content, d.title, n.slug, n.title "
+                "FROM kb_nodes n "
+                "JOIN kb_documents d ON d.id = n.document_id "
+                "JOIN kb_chunks c ON c.document_id = d.id "
+                "WHERE " + published + " AND n.title LIKE :like ESCAPE '\\' "
+                "ORDER BY n.id, c.id LIMIT :k"
+            ),
+            {"like": like_of(query), "k": limit * 8},
+        )
+    ).all()
+    for row in title_rows:
+        slug = row[4] or ""
+        if slug in seen:
+            continue
+        seen.add(slug)
+        snippet = re.sub(r"\s+", " ", row[2] or "").strip()[:240]
+        items.append(
+            {
+                "id": row[0],
+                "heading": row[1] or "",
+                "content": snippet,
+                "title": row[5] or row[3] or "",
+                "url": f"/wiki/{slug}/",
+            }
+        )
+
+    # 二次排序：标题完全匹配 > 标题包含查询词 > 其余
+    needle = query.lower()
+    def relevance(item: dict) -> int:
+        title = (item["title"] or "").lower()
+        if title == needle:
+            return 0
+        if needle in title:
+            return 1
+        return 2
+    items.sort(key=relevance)
+    return _envelope({"items": items[:limit], "query": q, "keywords": keywords})
+
+
+@router.get("/admin/nodes/tree")
+async def admin_nodes_tree(
+    includeDeleted: bool = Query(default=False, alias="includeDeleted"),
+    db: AsyncSession = Depends(get_db),
+    _admin=Depends(require_admin),
+):
+    """整树 JSON（管理员）；includeDeleted=1 时含回收站节点。"""
+    nodes = (await db.execute(select(KBNode).order_by(KBNode.sort_order, KBNode.id))).scalars().all()
+    by_parent: dict[Optional[int], list] = defaultdict(list)
+    for node in nodes:
+        if not includeDeleted and node.deleted_at:
+            continue
+        by_parent[node.parent_id].append(_node_out(node))
+
+    def attach(parent_id: Optional[int]) -> list[dict]:
+        result = []
+        for item in by_parent.get(parent_id, []):
+            # 父节点已软删且未包含时，其后代同样不挂到根上（过滤所有祖先）
+            item["children"] = attach(item["id"])
+            result.append(item)
+        return result
+
+    return _envelope({"items": attach(None)})
+
+
+@router.post("/admin/nodes")
+async def admin_create_node(
+    req: _NodeCreate,
+    db: AsyncSession = Depends(get_db),
+    _admin=Depends(require_admin),
+):
+    """新建目录 / 文档节点；文档可关联已有 kb_documents，未关联时建空文档。"""
+    parent_id = req.parent_id
+    if parent_id is not None:
+        parent = await _get_node(db, parent_id)
+        if parent.node_type != "folder":
+            raise HTTPException(status_code=400, detail="父节点必须是目录")
+        if await _node_depth(db, parent_id) + 1 > _NODE_MAX_DEPTH:
+            raise HTTPException(status_code=400, detail=f"树深不能超过 {_NODE_MAX_DEPTH} 层")
+
+    slug = await _ensure_unique_slug(db, req.slug)
+    now = _now_iso()
+    node = KBNode(
+        parent_id=parent_id,
+        node_type=req.node_type,
+        title=req.title.strip(),
+        slug=slug,
+        sort_order=req.sort_order,
+        published=req.published,
+        description=req.description,
+        faq_json=req.faq_json,
+        create_time=now,
+        update_time=now,
+    )
+    db.add(node)
+    await db.flush()
+
+    if req.node_type == "doc":
+        doc = None
+        if req.document_id is not None:
+            doc = (
+                await db.execute(select(KBDocument).where(KBDocument.id == req.document_id))
+            ).scalar_one_or_none()
+            if doc is None:
+                raise HTTPException(status_code=400, detail="关联文档不存在")
+        if doc is None:
+            doc = KBDocument(
+                title=node.title,
+                source_type="manual",
+                source_path="",
+                content_md="",
+                content_hash="",
+                create_time=now,
+                update_time=now,
+            )
+            db.add(doc)
+            await db.flush()
+        doc.node_id = node.id
+        node.document_id = doc.id
+
+    await db.commit()
+    await db.refresh(node)
+    return _envelope(_node_out(node))
+
+
+@router.get("/admin/nodes/{node_id}")
+async def admin_get_node(
+    node_id: int,
+    db: AsyncSession = Depends(get_db),
+    _admin=Depends(require_admin),
+):
+    return _envelope(_node_out(await _get_node(db, node_id)))
+
+
+@router.put("/admin/nodes/{node_id}")
+async def admin_update_node(
+    node_id: int,
+    req: _NodeUpdate,
+    db: AsyncSession = Depends(get_db),
+    _admin=Depends(require_admin),
+):
+    """改标题 / slug / SEO 描述 / FAQ JSON / 发布态；revision 乐观锁。"""
+    node = await _get_node(db, node_id)
+    _check_revision(req, node)
+    fields = req.model_fields_set
+    if "title" in fields:
+        node.title = (req.title or "").strip()
+    if "slug" in fields:
+        node.slug = await _ensure_unique_slug(db, req.slug or "", exclude_id=node_id)
+    if "description" in fields:
+        node.description = req.description or ""
+    if "faqJson" in fields:
+        if req.faq_json:
+            try:
+                parsed = json.loads(req.faq_json)
+            except ValueError:
+                raise HTTPException(status_code=400, detail="faqJson 不是合法 JSON")
+            if not isinstance(parsed, dict) or parsed.get("@type") != "FAQPage":
+                raise HTTPException(status_code=400, detail="faqJson 必须是 FAQPage JSON-LD")
+        node.faq_json = req.faq_json or None
+    if "published" in fields:
+        node.published = req.published
+    node.revision += 1
+    node.update_time = _now_iso()
+    if node.node_type == "doc" and node.document_id:
+        doc = (
+            await db.execute(select(KBDocument).where(KBDocument.id == node.document_id))
+        ).scalar_one_or_none()
+        if doc:
+            doc.title = node.title
+            doc.update_time = node.update_time
+    await db.commit()
+    await db.refresh(node)
+    return _envelope(_node_out(node))
+
+
+@router.put("/admin/nodes/{node_id}/move")
+async def admin_move_node(
+    node_id: int,
+    req: _NodeMove,
+    db: AsyncSession = Depends(get_db),
+    _admin=Depends(require_admin),
+):
+    """移动节点：只改 parent_id / sort_order，URL 不变、零 Embedding。"""
+    node = await _get_node(db, node_id)
+    _check_revision(req, node)
+    target = req.parent_id
+    if target is not None:
+        if target in await _subtree_ids(db, node_id):
+            raise HTTPException(status_code=400, detail="不能移动到自己或自己的后代")
+        parent = await _get_node(db, target)
+        if parent.node_type != "folder":
+            raise HTTPException(status_code=400, detail="目标必须是目录")
+        base_depth = await _node_depth(db, target)
+    else:
+        base_depth = -1
+    if base_depth + 1 + await _subtree_max_depth(db, node_id) > _NODE_MAX_DEPTH:
+        raise HTTPException(status_code=400, detail=f"移动后树深不能超过 {_NODE_MAX_DEPTH} 层")
+    node.parent_id = target
+    node.sort_order = req.sort_order
+    node.revision += 1
+    node.update_time = _now_iso()
+    await db.commit()
+    await db.refresh(node)
+    return _envelope(_node_out(node))
+
+
+@router.put("/admin/nodes/{node_id}/sort")
+async def admin_sort_node(
+    node_id: int,
+    req: _NodeSort,
+    db: AsyncSession = Depends(get_db),
+    _admin=Depends(require_admin),
+):
+    node = await _get_node(db, node_id)
+    _check_revision(req, node)
+    node.sort_order = req.sort_order
+    node.revision += 1
+    node.update_time = _now_iso()
+    await db.commit()
+    await db.refresh(node)
+    return _envelope(_node_out(node))
+
+
+@router.put("/admin/nodes/{node_id}/publish")
+async def admin_publish_node(
+    node_id: int,
+    req: _NodePublish,
+    db: AsyncSession = Depends(get_db),
+    _admin=Depends(require_admin),
+):
+    node = await _get_node(db, node_id)
+    _check_revision(req, node)
+    node.published = req.published
+    node.revision += 1
+    node.update_time = _now_iso()
+    await db.commit()
+    await db.refresh(node)
+    return _envelope(_node_out(node))
+
+
+@router.delete("/admin/nodes/{node_id}")
+async def admin_delete_node(
+    node_id: int,
+    db: AsyncSession = Depends(get_db),
+    _admin=Depends(require_admin),
+):
+    """整支软删除进回收站；同时清切片/FTS 并 bump 版本，RAG 立即不命中。"""
+    await _get_node(db, node_id)
+    ids = await _subtree_ids(db, node_id)
+    now = _now_iso()
+    await db.execute(
+        text(
+            "UPDATE kb_nodes SET deleted_at = :now, update_time = :now, "
+            "revision = revision + 1 WHERE id IN :ids"
+        ).bindparams(bindparam("ids", expanding=True)),
+        {"now": now, "ids": ids},
+    )
+    docs = (
+        await db.execute(select(KBDocument).where(KBDocument.node_id.in_(ids)))
+    ).scalars().all()
+    for doc in docs:
+        await _delete_chunks_only(db, doc)
+    await bump_index_version(db)
+    await db.commit()
+    return _envelope({"deletedNodes": len(ids), "affectedDocuments": len(docs)})
+
+
+@router.post("/admin/nodes/{node_id}/restore")
+async def admin_restore_node(
+    node_id: int,
+    db: AsyncSession = Depends(get_db),
+    _admin=Depends(require_admin),
+):
+    """从回收站恢复整支：文档从 content_md 重新摄入（一次 Embedding）。"""
+    await _get_node(db, node_id)
+    ids = await _subtree_ids(db, node_id)
+    docs = (
+        await db.execute(select(KBDocument).where(KBDocument.node_id.in_(ids)))
+    ).scalars().all()
+    for doc in docs:
+        if (doc.content_md or "").strip():
+            await _ingest_document(
+                db,
+                doc=doc,
+                title=doc.title,
+                source_type="manual",
+                source_path="",
+                content=doc.content_md,
+                content_hash=doc.content_hash,
+            )
+    now = _now_iso()
+    await db.execute(
+        text(
+            "UPDATE kb_nodes SET deleted_at = NULL, update_time = :now, "
+            "revision = revision + 1 WHERE id IN :ids"
+        ).bindparams(bindparam("ids", expanding=True)),
+        {"now": now, "ids": ids},
+    )
+    await bump_index_version(db)
+    await db.commit()
+    return _envelope({"restoredNodes": len(ids), "affectedDocuments": len(docs)})
+
+
+@router.post("/admin/nodes/{node_id}/copy")
+async def admin_copy_node(
+    node_id: int,
+    req: _NodeCopy,
+    db: AsyncSession = Depends(get_db),
+    _admin=Depends(require_admin),
+):
+    """复制到目标目录：整棵子树 + 切片/向量/FTS 直接复制，不调 Embedding API。"""
+    node = await _get_node(db, node_id)
+    target = req.target_parent_id
+    if target is not None:
+        if target in await _subtree_ids(db, node_id):
+            raise HTTPException(status_code=400, detail="不能复制到自己或自己的后代")
+        parent = await _get_node(db, target)
+        if parent.node_type != "folder":
+            raise HTTPException(status_code=400, detail="目标必须是目录")
+        base_depth = await _node_depth(db, target)
+    else:
+        base_depth = -1
+    if base_depth + 1 + await _subtree_max_depth(db, node_id) > _NODE_MAX_DEPTH:
+        raise HTTPException(status_code=400, detail=f"复制后树深不能超过 {_NODE_MAX_DEPTH} 层")
+
+    new_root_slug = await _ensure_unique_slug(db, req.slug or f"{node.slug}-copy")
+    suffix = (
+        new_root_slug[len(node.slug):]
+        if new_root_slug.startswith(node.slug)
+        else "-" + new_root_slug.rsplit("-", 1)[-1]
+    )
+    rows = (
+        await db.execute(
+            text(
+                "WITH RECURSIVE sub(id, parent_id, node_type, title, slug, sort_order, "
+                "document_id, published, description, faq_json, depth) AS ("
+                " SELECT id, parent_id, node_type, title, slug, sort_order, document_id, "
+                "        published, description, faq_json, 0 FROM kb_nodes WHERE id = :root"
+                " UNION ALL"
+                " SELECT n.id, n.parent_id, n.node_type, n.title, n.slug, n.sort_order, "
+                "        n.document_id, n.published, n.description, n.faq_json, s.depth + 1 "
+                " FROM kb_nodes n JOIN sub s ON n.parent_id = s.id"
+                ") SELECT * FROM sub ORDER BY depth, id"
+            ),
+            {"root": node_id},
+        )
+    ).all()
+
+    now = _now_iso()
+    id_map: dict[int, int] = {}
+    for row in rows:
+        old_id = row[0]
+        new_parent = target if old_id == node_id else id_map.get(row[1], target)
+        slug = new_root_slug if old_id == node_id else await _ensure_unique_slug(db, row[4] + suffix)
+        new_node = KBNode(
+            parent_id=new_parent,
+            node_type=row[2],
+            title=row[3],
+            slug=slug,
+            sort_order=row[5],
+            document_id=None,
+            published=row[7],
+            description=row[8],
+            faq_json=row[9],
+            create_time=now,
+            update_time=now,
+        )
+        db.add(new_node)
+        await db.flush()
+        id_map[old_id] = new_node.id
+
+        if row[2] != "doc" or not row[6]:
+            continue
+        old_doc = (
+            await db.execute(select(KBDocument).where(KBDocument.id == row[6]))
+        ).scalar_one_or_none()
+        if old_doc is None:
+            continue
+        new_doc = KBDocument(
+            title=old_doc.title,
+            source_type="manual",
+            source_path="",
+            content_hash=old_doc.content_hash,
+            content_md=old_doc.content_md or "",
+            doc_type=old_doc.doc_type,
+            original_filename=old_doc.original_filename,
+            original_path="",
+            status=old_doc.status,
+            error_message=old_doc.error_message,
+            chunk_count=old_doc.chunk_count,
+            content_length=old_doc.content_length,
+            create_time=now,
+            update_time=now,
+        )
+        db.add(new_doc)
+        await db.flush()
+        new_node.document_id = new_doc.id
+        new_doc.node_id = new_node.id
+
+        # 原件存在时一并复制（失败不阻断文档副本）
+        if old_doc.original_path:
+            try:
+                src = Path(old_doc.original_path)
+                if src.is_file():
+                    dst = src.with_name(
+                        f"{src.stem}-copy-{uuid.uuid4().hex[:8]}{src.suffix}"
+                    )
+                    shutil.copy2(src, dst)
+                    new_doc.original_path = str(dst)
+            except OSError as e:
+                logger.warning("复制节点原件失败（doc=%s）: %s", old_doc.id, e)
+
+        chunks = (
+            await db.execute(
+                select(KBChunk)
+                .where(KBChunk.document_id == old_doc.id)
+                .order_by(KBChunk.chunk_index)
+            )
+        ).scalars().all()
+        new_chunks = []
+        for chunk in chunks:
+            copied = KBChunk(
+                document_id=new_doc.id,
+                chunk_index=chunk.chunk_index,
+                heading=chunk.heading,
+                content=chunk.content,
+                embedding=chunk.embedding,
+                char_count=chunk.char_count,
+            )
+            db.add(copied)
+            new_chunks.append(copied)
+        await db.flush()
+        if fts_available and new_chunks:
+            await db.execute(
+                text("INSERT INTO kb_chunks_fts(rowid, content) VALUES(:id, :content)"),
+                [{"id": c.id, "content": c.content} for c in new_chunks],
+            )
+
+    await bump_index_version(db)
+    await db.commit()
+    return _envelope(
+        {
+            "copiedNodes": len(rows),
+            "rootId": id_map.get(node_id),
+            "url": f"/wiki/{new_root_slug}/",
+        }
+    )
+
+
 # ── 启动校验（只记日志不阻断启动，方案 §5.9） ────────────────────
 
 
@@ -2241,20 +3220,14 @@ async def startup_check() -> None:
         return
     state.enabled = True
 
+    # 库内配置 + 全库实际切片维度一起查；缺模型名 / 脏维度一律不静默放行
     async with async_session_maker() as db:
-        dim_setting = await _get_setting(db, "embed_dim")
-        model_setting = await _get_setting(db, "embed_model")
-    problems = []
-    if dim_setting and dim_setting != str(KB.embed_dim):
-        problems.append(f"库内 embed_dim={dim_setting}，当前配置 KB_EMBED_DIM={KB.embed_dim}")
-    if model_setting and model_setting != KB.embed_model:
-        problems.append(f"库内 embed_model={model_setting}，当前配置 KB_EMBED_MODEL={KB.embed_model}")
+        problems = await kb_index.refresh_vector_available(db)
     if problems:
         # 拒绝启动向量检索，避免脏检索引擎静默返回垃圾结果：降级为仅 FTS + 引导话术
-        kb_index.vector_available = False
         logger.error(
-            "知识库向量配置与库内记录不一致，已关闭向量检索（仅全文检索 + 引导话术），"
-            "请重新全量同步或重建索引：%s",
+            "知识库向量配置/实际维度不一致，已关闭向量检索（仅全文检索 + 引导话术），"
+            "内置全量重嵌后无需重启自动恢复：%s",
             "；".join(problems),
         )
     if not fts_available:
