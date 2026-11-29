@@ -1200,6 +1200,37 @@ def _delete_original_file(doc: KBDocument) -> None:
         logger.warning("删除知识库原件失败：%s", path)
 
 
+@router.post("/admin/documents/parse")
+async def admin_parse_document(
+    file: UploadFile = File(...),
+    db: AsyncSession = Depends(get_db),
+    _admin=Depends(require_admin),
+):
+    """仅解析上传文件为 Markdown，不写库、不挂节点（新建文档弹窗用）。
+
+    复用与「上传即入库」完全相同的魔数校验与解析器（PDF / DOCX / PPTX / MD / TXT），
+    返回 {contentMd, title, docType}；前端拿到正文后随「创建」一起写入，避免先建空节点。
+    FormData 必须显式 Content-Type: multipart/form-data。
+    """
+    max_bytes = max(1, KB.upload_max_mb) * 1024 * 1024
+    data, filename, ext, text = await _read_upload_file(file, max_bytes)
+    if ext == ".pdf":
+        markdown = _parse_pdf(data)
+    elif ext == ".docx":
+        markdown = _parse_docx(data)
+    elif ext == ".pptx":
+        markdown = _parse_pptx(data)
+    else:
+        markdown = text
+    return _envelope(
+        {
+            "contentMd": markdown,
+            "title": Path(filename).stem[:255],
+            "docType": _DOC_TYPE_BY_EXT[ext],
+        }
+    )
+
+
 @router.post("/admin/documents/upload")
 async def admin_upload_document(
     file: UploadFile = File(...),

@@ -120,6 +120,24 @@ export const uploadKBDocument = (
   });
 };
 
+/** 仅解析上传文件为 Markdown（不写库、不挂节点，新建文档弹窗用）。
+ * ⚠️ FormData 必须显式声明 multipart/form-data，否则 422。 */
+export const parseKBDocument = (
+  file: File
+): Promise<{ contentMd: string; title: string; docType: string }> => {
+  const fd = new FormData();
+  fd.append("file", file);
+  return http.request<{ contentMd: string; title: string; docType: string }>(
+    "post",
+    "/api/kb/admin/documents/parse",
+    {
+      data: fd,
+      timeout: 120000,
+      headers: { "Content-Type": "multipart/form-data" }
+    }
+  );
+};
+
 /** 下载上传的原始文件（无原件 404；需带 token，走 blob 由调用方触发保存）。 */
 export const downloadKBDocument = (id: number): Promise<Blob> => {
   return http.request<Blob>("get", `/api/kb/admin/documents/${id}/download`, {

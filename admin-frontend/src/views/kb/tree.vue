@@ -29,6 +29,7 @@ import {
   updateKBNode,
   createKBDocument,
   uploadKBDocument,
+  parseKBDocument,
   moveKBNode,
   sortKBNode,
   publishKBNode,
@@ -384,6 +385,9 @@ const submitRename = async () => {
 // ── 新建目录 / 文档 ─────────────────────────────────────────────────
 const createVisible = ref(false);
 const createSaving = ref(false);
+const createUploading = ref(false);
+const createParsedMd = ref("");
+const createParsedName = ref("");
 const slugTouched = ref(false);
 const createForm = reactive({
   nodeType: "folder" as KBNodeType,
@@ -425,7 +429,32 @@ const openCreate = (nodeType: KBNodeType) => {
   // 文档默认草稿，避免新建出空白公开页；编辑正文时可一键发布
   createForm.published = nodeType === "doc" ? 0 : 1;
   slugTouched.value = false;
+  createParsedMd.value = "";
+  createParsedName.value = "";
   createVisible.value = true;
+};
+
+/** 新建弹窗上传：仅解析为 Markdown（不写库），标题自动带出文件名 */
+const onCreateUpload = async (uploadFile: { raw?: File }) => {
+  const raw = uploadFile?.raw;
+  if (!raw) {
+    ElMessage.warning("未读取到文件，请重新选择");
+    return;
+  }
+  createUploading.value = true;
+  try {
+    const parsed = await parseKBDocument(raw);
+    createParsedMd.value = parsed.contentMd || "";
+    createParsedName.value = raw.name;
+    if (!createForm.title.trim() && parsed.title) {
+      createForm.title = parsed.title;
+    }
+    ElMessage.success("已解析为 Markdown，创建时将一并写入正文");
+  } catch (e: any) {
+    ElMessage.error(e.message || "解析失败");
+  } finally {
+    createUploading.value = false;
+  }
 };
 
 const submitCreate = async () => {
@@ -448,7 +477,21 @@ const submitCreate = async () => {
       slug,
       published: createForm.published
     });
-    ElMessage.success("创建成功");
+    // 上传解析场景：节点创建后把 Markdown 正文一并写入（同一节点，零额外节点）
+    if (createForm.nodeType === "doc" && createParsedMd.value.trim()) {
+      await createKBDocument({
+        nodeId: created.id,
+        title: createForm.title.trim(),
+        content: createParsedMd.value,
+        slug,
+        publish: createForm.published === 1
+      });
+    }
+    ElMessage.success(
+      createForm.nodeType === "doc" && createParsedMd.value.trim()
+        ? "已创建并写入上传解析的正文"
+        : "创建成功"
+    );
     createVisible.value = false;
     await loadTree();
     selectedId.value = created.id;
@@ -1338,6 +1381,22 @@ onUnmounted(() => {
         <el-form-item label="slug">
           <el-input v-model="createForm.slug" maxlength="512" placeholder="英文/拼音路径，可手动修改" />
         </el-form-item>
+        <el-form-item v-if="createForm.nodeType === 'doc'" label="上传文件">
+          <el-upload
+            :auto-upload="false"
+            :show-file-list="false"
+            accept=".pdf,.docx,.pptx,.md,.markdown,.txt"
+            :on-change="onCreateUpload"
+          >
+            <el-button size="small" :loading="createUploading">
+              <el-icon><Promotion /></el-icon>
+              {{ createParsedName ? "重新选择文件" : "上传文件并解析为 Markdown（可选）" }}
+            </el-button>
+          </el-upload>
+          <div v-if="createParsedName" class="kb-upload-hint">
+            已解析：{{ createParsedName }}（{{ createParsedMd.length }} 字符），创建时写入正文
+          </div>
+        </el-form-item>
         <el-form-item label="发布">
           <el-switch
             v-model="createForm.published"
@@ -1349,7 +1408,7 @@ onUnmounted(() => {
         </el-form-item>
       </el-form>
       <p class="kb-dialog-tip">
-        slug 全局唯一且与树位置解耦；新建后点击「编辑正文」录入 Markdown 或上传文件，发布即上线。
+        slug 全局唯一且与树位置解耦；可先上传文件自动解析为 Markdown，也可新建后点击「编辑正文」录入。发布即上线。
       </p>
       <template #footer>
         <el-button @click="createVisible = false">取消</el-button>
@@ -1834,6 +1893,12 @@ onUnmounted(() => {
   font-size: 12px;
   color: var(--el-text-color-secondary);
   line-height: 1.6;
+}
+.kb-upload-hint {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--el-color-success);
+  line-height: 1.5;
 }
 .kb-chunk {
   margin-bottom: 14px;
