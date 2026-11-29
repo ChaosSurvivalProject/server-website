@@ -144,12 +144,9 @@ class KBConfig:
     # 文档上传（FLPR-67）
     upload_dir: Path           # 上传原始文件落盘目录（与入库 Markdown 分开存放）
     upload_max_mb: int         # 单文件大小上限（MiB）
-    # 知识库静态资源（FLPR-72）：wiki/public/doc-image/*.png 迁移到这里，
-    # URL 仍为 /doc-image/xxx.png，由 web nginx alias 直接对外服务。
+    # 知识库静态资源：/doc-image/xxx.png 由 web nginx alias 直接对外服务。
     asset_dir: Path
     # 知识源与文案
-    wiki_dir: Path
-    wiki_exclude: tuple
     title: str
     greeting: str
     fallback_hint: str
@@ -194,10 +191,6 @@ KB = KBConfig(
     upload_max_mb=_env_int("KB_UPLOAD_MAX_MB", 20),
     # Docker 由 compose 注入 /app/data/kb-assets；本地默认 backend/data/kb-assets
     asset_dir=Path(_env_str("KB_ASSET_DIR") or str(BASE_DIR / "data" / "kb-assets")),
-    wiki_dir=Path(_env_str("KB_WIKI_DIR", "../wiki")),
-    wiki_exclude=tuple(
-        s.strip() for s in _env_str("KB_WIKI_EXCLUDE", "node_modules,.vitepress,dist").split(",") if s.strip()
-    ),
     title=_env_str("KB_TITLE", "星驿助手"),
     greeting=_env_str("KB_GREETING", "你好，我是星穹旅驿的智能助手，可以问我进服、指令、规则相关的问题。"),
     fallback_hint=_env_str(

@@ -37,7 +37,7 @@ vector_available = True
 async def vector_problems(db: AsyncSession) -> list[str]:
     """库内配置 + 全库实际切片维度体检；空列表表示向量检索可以安全启用。
 
-    与 kb_migrate.chunk_dim_report 同口径：BLOB 为 float32 小端，
+    与后台统计的切片维度报表同口径：BLOB 为 float32 小端，
     维度 = length(embedding) // 4。缺设置 / 脏维度 / 缺向量都必须显式暴露，
     不允许“静默丢弃脏向量”造成检索缺口。空库（无切片）不因缺设置而报警。
     """
@@ -266,7 +266,7 @@ class VectorIndex:
             # 向量检索（降级为 FTS），等全量重嵌后自愈，避免留下检索缺口。
             logger.error(
                 "知识库有 %d 条向量维度与 KB_EMBED_DIM 不符，已关闭向量检索（避免检索缺口），"
-                "请执行 python backend/kb_migrate.py --rebuild 做全量重嵌",
+                "请通过后台文档树逐篇「重建索引」做全量重嵌",
                 dim_mismatch,
             )
         self.ids, self.dim, self.version, self._store = [int(i) for i in ids], KB.embed_dim, version, store

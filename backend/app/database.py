@@ -42,7 +42,7 @@ def _set_sqlite_pragmas(dbapi_connection, connection_record):
 
     busy_timeout / synchronous 是**连接级**而非库级，原来在 init_db() 里设只对当时
     那条 StaticPool 连接有效；改成每请求独立连接后必须挂到 connect 事件上，
-    否则 kb_sync.py（独立进程写同一个库文件）会拿不到 busy_timeout 而
+    否则独立进程/多 worker 并发写同一个库文件时会拿不到 busy_timeout 而
     "database is locked"。journal_mode=WAL 是**库级**且持久化在文件里，只设一次即可。
     """
     cur = dbapi_connection.cursor()
@@ -440,7 +440,7 @@ def migrate_kb_mcp_auth_columns() -> None:
 def migrate_kb_document_upload_columns() -> None:
     """kb_documents 表补 doc_type / original_filename / original_path（FLPR-67，幂等）。
 
-    存量行（wiki 同步 / 手动粘贴）经 ALTER 的 DEFAULT 自动归为 markdown、原始文件为空，
+    存量行（历史导入 / 手动粘贴）经 ALTER 的 DEFAULT 自动归为 markdown、原始文件为空，
     展示与下载行为不变；新库 create_all 已含新列，跳过。迁移失败不阻断启动。
     """
     global _kb_document_upload_migrated
@@ -678,7 +678,7 @@ class KBNode(Base):
 
 
 class KBDocument(Base):
-    """知识库文档：wiki 同步或后台手动粘贴产生，正文切片存 kb_chunks。"""
+    """知识库文档：后台文档树录入 / 手动粘贴产生，正文切片存 kb_chunks。"""
 
     __tablename__ = "kb_documents"
 
@@ -690,13 +690,13 @@ class KBDocument(Base):
     content_md: Mapped[str] = mapped_column(
         Text, nullable=False, default="", server_default=""
     )
-    source_type: Mapped[str] = mapped_column(String(16), nullable=False)  # 'wiki' | 'manual'
-    source_path: Mapped[str] = mapped_column(String(512), nullable=False, default="")  # wiki 相对路径
+    source_type: Mapped[str] = mapped_column(String(16), nullable=False)  # 兼容列；不再对外读写
+    source_path: Mapped[str] = mapped_column(String(512), nullable=False, default="")  # 兼容列；历史相对路径
     content_hash: Mapped[str] = mapped_column(String(64), nullable=False, default="")  # 内容 MD5
-    # FLPR-67 文档上传：类型 + 原始文件（与入库 Markdown 分开存放；wiki 行为空）
+    # FLPR-67 文档上传：类型 + 原始文件（与入库 Markdown 分开存放；历史导入为空）
     # server_default 必须显式给出：SQLAlchemy 的 default= 只是 Python 侧默认值，
     # 不会写进 DDL；否则 create_all() 在全新库上建出 NOT NULL 且无默认值的列，
-    # kb_sync.py 等原生 INSERT（不写这些列）会触发 NOT NULL 约束。
+    # 旧镜像的原生 INSERT（不写这些列）会触发 NOT NULL 约束。
     doc_type: Mapped[str] = mapped_column(
         String(32), nullable=False, default="markdown", server_default="markdown"
     )
@@ -1486,7 +1486,7 @@ async def init_db():
     global fts_available
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
-        # WAL：kb_sync.py 是另一个进程要写同一个库文件，不开 WAL 必然 database is locked。
+        # WAL：多进程/并发写同一个库文件必须开，否则 database is locked。
         # journal_mode 是**库级**且持久化在库文件里，建表时设一次即可；
         # busy_timeout / synchronous 是**连接级**，已挂到 engine 的 "connect" 事件
         # （_set_sqlite_pragmas）——每请求独立连接后，在这里设只对这一条连接有效。

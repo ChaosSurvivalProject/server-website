@@ -1,4 +1,4 @@
-"""知识库 SSR 展示层：/wiki/*（FLPR-71，P0 影子验证，不切流）。
+"""知识库 SSR 展示层：/wiki/*（知识库文档树的用户侧可视化，服务端直出完整 HTML）。
 
 读取链路见 docs/知识库/wiki与知识库打通改造方案.md §5.7 / §5.8 / §5.9：
 - 按完整 slug 从 kb_nodes 查已发布文档节点，content_md 经 markdown-it-py
@@ -37,16 +37,16 @@ logger = logging.getLogger("uvicorn.error")
 
 router = APIRouter(prefix="/wiki", tags=["wiki-ssr"])
 
-# ── 与 VitePress config.mts 对齐的站点级常量 ───────────────────────
+# ── 站点级常量（沿用旧链接口径，保证 canonical / OG 不变） ─────────────
 SITE_TITLE = "星穹旅驿 Wiki · 我的世界阵营生存服"
 SITE_NAME = "星穹旅驿 我的世界阵营生存服"
 SITE_DESCRIPTION = (
     "星穹旅驿 Wiki：我的世界 1.21 阵营服 / Java 基岩互通服务器文档，"
     "含进服指南、黎明誓约与暮夜同盟阵营玩法、1.21.11 生存服版本支持与服务器规则。"
 )
-# 迁移脚本（FLPR-72）对「无 frontmatter description」页面写入的兜底后缀，
-# 与 kb_migrate.py 的 DESCRIPTION_FALLBACK 逐字一致；SSR 需识别它并还原成
-# VitePress transformHead 实际使用的站点全局描述（见 _page_description）。
+# 历史迁移期对「无 frontmatter description」页面写入的兜底后缀，
+# 与迁移常量 DESCRIPTION_FALLBACK 逐字一致；SSR 需识别它并还原成
+# 站点全局描述（见 _page_description）。
 _DESCRIPTION_FALLBACK_SUFFIX = (
     "：星穹旅驿我的世界 1.21 阵营服文档，包含 Java / 基岩互通进服指南、"
     "黎明誓约与暮夜同盟阵营玩法、1.21.11 生存服版本支持与服务器规则。"

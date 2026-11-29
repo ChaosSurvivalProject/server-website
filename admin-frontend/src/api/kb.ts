@@ -6,8 +6,6 @@ export type KBDocumentItem = {
   title: string;
   /** FLPR-76：正文归属的文档树节点；独立文档为 null */
   nodeId: number | null;
-  sourceType: "wiki" | "manual";
-  sourcePath: string;
   contentHash: string;
   /** FLPR-76：SSR 用的原始 Markdown，供后台编辑器回显 */
   contentMd: string;
@@ -21,16 +19,6 @@ export type KBDocumentItem = {
   contentLength: number;
   createTime: string;
   updateTime: string;
-};
-
-export type KBDocumentPage = {
-  items: KBDocumentItem[];
-  page: number;
-  pageSize: number;
-  total: number;
-  totalPages: number;
-  hasNext: boolean;
-  hasPrev: boolean;
 };
 
 export type KBChunkItem = {
@@ -58,15 +46,6 @@ export type KBStats = {
 /** 知识库统计 */
 export const getKBStats = () => {
   return http.request<KBStats>("get", "/api/kb/admin/stats");
-};
-
-/** 知识库文档分页列表 */
-export const getKBDocuments = (params: {
-  page?: number;
-  pageSize?: number;
-  sourceType?: string;
-}) => {
-  return http.request<KBDocumentPage>("get", "/api/kb/admin/documents", { params });
 };
 
 /** FLPR-76 正文写入入参：节点挂接 + 判重跳过 Embedding。
@@ -165,6 +144,7 @@ export const getKBDocumentDetail = (id: number) => {
 
 // ══════════ 知识库文档树（FLPR-71 后端 / FLPR-75 后台 UI）══════════
 // 契约参照 backend/app/kb.py 的 /api/kb/admin/nodes* 接口（require_admin）。
+// 旧「文档分页列表 + 来源筛选」已下线：后台统一走文档树接口（见下 getKBNodeTree），
 // 层级与正文分表：树操作只写 kb_nodes、零 Embedding；只有回收站恢复会重新摄入。
 
 export type KBNodeType = "folder" | "doc";
