@@ -127,7 +127,11 @@
 | DELETE | `/api/kb/admin/documents/{id}` | 删除独立文档（**需管理员**；归属文档树的文档返回 400，请在文档树删除节点；同时清理上传原件） |
 | GET | `/api/kb/admin/documents/{id}/chunks` | 切片预览（**需管理员**） |
 | POST | `/api/kb/admin/documents/{id}/reindex` | 重建（**需管理员**；幂等：有 `content_md` 时整篇重建，否则重嵌入现有切片） |
-| GET | `/api/kb/admin/stats` | 统计（**需管理员**；文档数 / 切片数 / 索引版本 / 维度一致性 / 总字符数） |
+| GET | `/api/kb/admin/stats` | 统计（**需管理员**；文档数 / 切片数 / 索引版本 / 维度一致性 / 总字符数；另下发 `embedModel`/`embedDim` 库内记录、`effectiveEmbedModel`/`effectiveEmbedDim` 生效值与 `embedPendingRebuild` 待重建标记） |
+| POST | `/api/kb/admin/embed/precheck` | 嵌入模型候选配置预检（**需管理员**；body `{configId?, model?, baseUrl?, apiKey?, dimension?}`；`configId` 优先，**不读当前选用、不写库**；返回 `ok`/`model`/`configuredDimension`/`actualDimension`/`dimensionMatch`/`latencyMs`，连通性失败时 `ok=false` 而非 HTTP 错误；API Key 绝不下发） |
+| POST | `/api/kb/admin/embed/rebuild/start` | 启动全量重建（**需管理员**；body `{remark?}`；按当前生效嵌入配置重嵌全部文档（忽略 MD5、覆盖 `manual`）；异步任务，重复调用返回已有 `jobId` 幂等） |
+| GET | `/api/kb/admin/embed/rebuild/progress` | 重建进度（**需管理员**；参数 `jobId?`, `runningPage`, `queuedPage`, `pageSize`(默认 10)；返回 `percent` = 已重建/全部、`running`/`queued` 两个分页列表、结果汇总与 `canRollback`） |
+| POST | `/api/kb/admin/embed/rebuild/rollback` | 回滚到重建前（**需管理员**；body `{jobId?}`；还原旧切片 + `kb_settings` 快照 + `model_selections.embedModelConfigId`，bump `index_version`；未写入变更的任务返回无需回滚） |
 
 ### 知识库文档树与 SSR 展示
 

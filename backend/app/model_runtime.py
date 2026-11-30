@@ -252,6 +252,41 @@ async def resolve_chat_config(db: AsyncSession) -> ChatRuntimeConfig:
     )
 
 
+async def resolve_embed_config_by_id(
+    db: AsyncSession, config_id: int
+) -> Optional[EmbedRuntimeConfig]:
+    """按 model_configs.id 解析 embed 运行时配置（FLPR-22 预检用）。
+
+    与 `resolve_embed_config` 共用 provider / param / 解密口径，但**不读 model_selections**，
+    因此可对「候选配置」做连通性与真实维度测试而不落库、不影响当前生效配置。
+    配置不存在 / 类型不符 / 密钥解密失败时返回 None，由调用方拒绝预检。
+    """
+    if config_id <= 0:
+        return None
+    result = await db.execute(
+        select(ModelConfig, ModelProvider)
+        .join(ModelProvider, ModelConfig.provider_id == ModelProvider.id)
+        .where(ModelConfig.id == config_id, ModelProvider.type == "embed")
+    )
+    pair = result.first()
+    if not pair:
+        return None
+    config, provider = pair
+    param = normalize_embed_param(_parse_json_param(config.param))
+    api_key = _decrypt_or_empty(provider.api_key, provider.id)
+    if provider.api_key and not api_key:
+        return None
+    return EmbedRuntimeConfig(
+        model=(config.model or "").strip() or KB.embed_model,
+        base_url=(provider.base_url or "").strip() or KB.embed_base_url,
+        api_key=api_key,
+        dimension=param["dimension"],
+        provider_id=provider.id,
+        config_id=config.id,
+        source="platform",
+    )
+
+
 async def resolve_embed_config(db: AsyncSession) -> EmbedRuntimeConfig:
     """按当前选用解析嵌入模型；未配置/损坏时回落 .env。"""
     pair = await _resolve_provider_config(db, EMBED_SELECTION_KEY, "embed")

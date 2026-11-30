@@ -785,6 +785,56 @@ class ModelSelection(Base):
     value: Mapped[str] = mapped_column(String(255), nullable=False, default="")
 
 
+# ── 嵌入模型全量重建（FLPR-22）─────────────────────────────────────
+# 后台切换嵌入模型后异步重建全部切片：进度 / 结果 / 回滚元数据落库，前端轮询；
+# 旧切片在重建成功提交前的同一事务里备份，失败时旧数据从未被改动（无半写入）。
+
+
+class KBRebuildJob(Base):
+    """一次全量重建任务：状态机 running → succeeded / failed / rolled_back。"""
+
+    __tablename__ = "kb_rebuild_jobs"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)  # uuid4 hex
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="running", server_default="running")
+    phase: Mapped[str] = mapped_column(String(32), nullable=False, default="preparing", server_default="preparing")
+    target_model: Mapped[str] = mapped_column(String(200), nullable=False, default="", server_default="")
+    target_dimension: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    source: Mapped[str] = mapped_column(String(32), nullable=False, default="effective", server_default="effective")
+    total_docs: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    rebuilt_docs: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    failed_docs: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    current_doc_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    current_doc_title: Mapped[str] = mapped_column(String(255), nullable=False, default="", server_default="")
+    # 每篇文档状态：{"documentId","title","status","errorMessage","chunkCount"}
+    docs_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]", server_default="[]")
+    # 结果汇总：{"succeeded":n,"failed":n,"failures":[...],"durationMs":n}
+    result_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}", server_default="{}")
+    # 变更前的 kb_settings 快照：{"embed_model":..., "embed_dim":..., "embed_pending_rebuild":...}
+    settings_backup_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}", server_default="{}")
+    error_message: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    has_backup: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    created_at: Mapped[str] = mapped_column(String(30), nullable=False)
+    updated_at: Mapped[str] = mapped_column(String(30), nullable=False)
+    finished_at: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)
+
+
+class KBRebuildBackupChunk(Base):
+    """重建成功提交前的旧切片备份（FLPR-22 回滚用；embedding 保留原始 float32 BLOB）。"""
+
+    __tablename__ = "kb_rebuild_backup_chunks"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    job_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    document_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    chunk_index: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    heading: Mapped[str] = mapped_column(String(255), nullable=False, default="", server_default="")
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    embedding: Mapped[Optional[bytes]] = mapped_column(LargeBinary, nullable=True)
+    char_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    original_chunk_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+
+
 # ── MCP 扩展（智能客服 P1，docs/智能客服/智能客服P1需求—RAG架构升级与MCP扩展.md）──
 # 三张表 + kb_settings.mcp_version 热更新键。设计要点：
 # - token/密钥列任何管理响应都**不下发明文**，与 GITHUB_PAT 同一红线（下行 has_token 布尔）；

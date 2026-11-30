@@ -20,6 +20,10 @@
   GET    /kb/admin/chat-config            客服模型设置（当前思考强度 + 可选项）
   PUT    /kb/admin/chat-config            更新思考强度（off/low/high/max，即时生效）
   GET    /kb/admin/models                  拉取上游网关可用模型列表（供后台选模型回填）
+  POST   /kb/admin/embed/precheck          嵌入模型候选配置预检（连通性 + 真实维度，不落库）
+  POST   /kb/admin/embed/rebuild/start     启动全量重建（异步；旧切片备份、幂等）
+  GET    /kb/admin/embed/rebuild/progress  重建进度（百分比 + 正在重建/排队中分页）
+  POST   /kb/admin/embed/rebuild/rollback  回滚到重建前状态（含模型选用）
 
 错误分两类：流开始前的错误走标准 HTTP + 项目包络（400/429/503）；
 流开始后的错误只能发 {"error":...} 帧 + [DONE]（header 已发出，无法改状态码）。
@@ -56,6 +60,8 @@ from .database import (
     KBNode,
     KBMcpServer,
     KBMcpTool,
+    KBRebuildBackupChunk,
+    KBRebuildJob,
     KBToolConfig,
     KBToolLog,
     User,
@@ -1550,6 +1556,640 @@ async def admin_stats(
             effective_embed_dim=effective.dimension,
         ).model_dump(by_alias=True)
     )
+
+
+# ── 嵌入模型全量重建（FLPR-22）─────────────────────────────────────
+# 后台切换嵌入模型后：预检（不落库）→ 二次确认 → 备份旧索引 → 异步重建 → 结果汇总 /
+# 回滚。重建期旧切片**从未被改动**，全部文档成功才在一个事务里换入新切片，因此失败
+# 不会留下「旧切片被删无回滚」的中间态；进度落 kb_rebuild_jobs，前端轮询即可观察。
+
+_REBUILD_LOCK = asyncio.Lock()  # 进程内互斥：同一时刻只允许一个全量重建
+_REBUILD_TASKS: dict[str, asyncio.Task] = {}
+_REBUILD_PROBE_TEXT = " embeddings connectivity probe "
+
+
+class _EmbedPrecheckReq(BaseModel):
+    """预检入参：configId（已配置的嵌入模型）或内联 baseUrl/apiKey/model/dimension。"""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    config_id: Optional[int] = Field(default=None, alias="configId", ge=0)
+    model: str = Field(default="", alias="model", max_length=200)
+    base_url: str = Field(default="", alias="baseUrl", max_length=512)
+    api_key: str = Field(default="", alias="apiKey", max_length=512)
+    dimension: Optional[int] = Field(default=None, alias="dimension", ge=1, le=16384)
+
+
+class _EmbedRebuildStartReq(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    remark: str = Field(default="", alias="remark", max_length=255)
+
+
+class _EmbedRebuildRollbackReq(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    job_id: str = Field(default="", alias="jobId", max_length=64)
+
+
+async def _candidate_embed_runtime(
+    db: AsyncSession, req: _EmbedPrecheckReq
+) -> tuple[Optional[model_runtime.EmbedRuntimeConfig], str]:
+    """候选配置 → 运行时对象；不读 model_selections、不写库。第二个返回值为来源/错误。"""
+    if req.config_id and req.config_id > 0:
+        rt = await model_runtime.resolve_embed_config_by_id(db, req.config_id)
+        if rt is None:
+            return None, "模型定义不存在、类型不是 embed 或 API Key 不可用"
+        return rt, "config"
+    model = (req.model or "").strip()
+    base_url = (req.base_url or "").strip()
+    if not model:
+        return None, "请选择已配置的嵌入模型，或填写模型名称"
+    if not base_url:
+        return None, "请填写 API 地址（baseUrl）"
+    return (
+        model_runtime.EmbedRuntimeConfig(
+            model=model,
+            base_url=base_url,
+            api_key=(req.api_key or "").strip(),
+            dimension=req.dimension or KB.embed_dim,
+            provider_id=0,
+            config_id=0,
+            source="candidate",
+        ),
+        "inline",
+    )
+
+
+@router.post("/admin/embed/precheck")
+async def admin_embed_precheck(
+    req: _EmbedPrecheckReq,
+    db: AsyncSession = Depends(get_db),
+    _admin=Depends(require_admin),
+):
+    """落库前预检候选 Embedding 配置：连通性 + 上游真实维度。
+
+    返回 code=0 的成功包络，具体结果放在 data.ok；失败原因是展示信息，不是接口异常，
+    这样前端可以在引导流程里原地展示而不打断。整个过程不写任何 DB。
+    """
+    rt, source = await _candidate_embed_runtime(db, req)
+    if rt is None:
+        return _envelope({"ok": False, "message": source, "source": source})
+
+    started = time.monotonic()
+    actual_dimension = 0
+    try:
+        vectors = await asyncio.to_thread(
+            kb_ingest.get_embeddings(rt).embed_documents, [_REBUILD_PROBE_TEXT]
+        )
+        if not vectors:
+            raise kb_ingest.KBIngestError("上游未返回向量")
+        actual_dimension = len(vectors[0])
+        if any(len(v) != actual_dimension for v in vectors):
+            raise kb_ingest.KBIngestError("上游返回向量维度不一致")
+    except Exception as e:
+        message = str(e).strip() or e.__class__.__name__
+        logger.warning("嵌入模型预检失败（model=%s）：%s", rt.model, message)
+        return _envelope(
+            {
+                "ok": False,
+                "message": f"连接或 Embedding 失败：{message[:500]}",
+                "source": source,
+                "model": rt.model,
+                "baseUrl": rt.base_url,
+                "configuredDimension": rt.dimension,
+            }
+        )
+
+    elapsed_ms = int((time.monotonic() - started) * 1000)
+    current = await model_runtime.resolve_embed_config(db)
+    return _envelope(
+        {
+            "ok": True,
+            "source": source,
+            "model": rt.model,
+            "baseUrl": rt.base_url,
+            "configuredDimension": rt.dimension,
+            "actualDimension": actual_dimension,
+            "dimensionMatch": actual_dimension == rt.dimension,
+            "latencyMs": elapsed_ms,
+            "message": "连接成功" if actual_dimension == rt.dimension else "连接成功，但真实维度与配置维度不一致",
+            "currentModel": current.model,
+            "currentDimension": current.dimension,
+        }
+    )
+
+
+def _rebuild_doc_patch(job: KBRebuildJob, doc_id: int, **changes) -> None:
+    """就地更新 job.docs_json 中一篇文档的状态（调用方随后 commit）。"""
+    docs = json.loads(job.docs_json or "[]")
+    for item in docs:
+        if int(item.get("documentId", 0)) == int(doc_id):
+            item.update(changes)
+            break
+    job.docs_json = json.dumps(docs, ensure_ascii=False)
+
+
+async def _run_rebuild_job(job_id: str) -> None:
+    """后台重建任务：逐篇重嵌（短事务）→ 全量成功才原子换入 → 运行时自愈。
+
+    Embedding 网络调用始终在 DB 会话之外，避免长事务占着 SQLite 写锁导致
+    `database is locked`；每篇文档的状态单独提交，前端轮询能看到实时进度。
+    """
+    started = time.monotonic()
+    staged: dict[int, list[dict]] = {}
+    failures: list[dict] = []
+    docs_meta: list[dict] = []
+    runtime: Optional[model_runtime.EmbedRuntimeConfig] = None
+    try:
+        async with async_session_maker() as db:
+            job = await db.get(KBRebuildJob, job_id)
+            if job is None:
+                return
+            runtime = await model_runtime.resolve_embed_config(db)
+            docs_meta = json.loads(job.docs_json or "[]")
+            job.phase = "embedding"
+            job.updated_at = _now_iso()
+            await db.commit()
+
+        for meta in docs_meta:
+            doc_id = int(meta.get("documentId") or 0)
+            title = str(meta.get("title") or "")
+            async with async_session_maker() as db:
+                job = await db.get(KBRebuildJob, job_id)
+                if job is None:
+                    return
+                _rebuild_doc_patch(job, doc_id, status="running", errorMessage="")
+                job.current_doc_id = doc_id
+                job.current_doc_title = title
+                job.updated_at = _now_iso()
+                await db.commit()
+
+            try:
+                async with async_session_maker() as db:
+                    doc = await db.get(KBDocument, doc_id)
+                    if doc is None:
+                        raise kb_ingest.KBIngestError("文档已不存在")
+                    cleaned = kb_ingest.clean_markdown(doc.content_md or "")
+                    pieces = kb_ingest.chunk_markdown(cleaned) if cleaned else []
+                    if not pieces:
+                        # 无正文的存量文档：沿用现有切片正文重嵌，保证 manual 等来源不漏
+                        existing = (
+                            await db.execute(
+                                select(KBChunk)
+                                .where(KBChunk.document_id == doc_id)
+                                .order_by(KBChunk.chunk_index)
+                            )
+                        ).scalars().all()
+                        pieces = [
+                            kb_ingest.Chunk(heading=chunk.heading, content=chunk.content)
+                            for chunk in existing
+                        ]
+                    if not pieces:
+                        raise kb_ingest.KBIngestError("文档无正文且无切片，无法重建")
+                    texts = [piece.content for piece in pieces]
+                    headings = [piece.heading for piece in pieces]
+
+                blobs = await asyncio.to_thread(kb_ingest.embed_documents, texts, runtime)
+                staged[doc_id] = [
+                    {
+                        "chunkIndex": idx,
+                        "heading": headings[idx],
+                        "content": texts[idx],
+                        "embedding": blobs[idx],
+                        "charCount": len(texts[idx]),
+                    }
+                    for idx in range(len(texts))
+                ]
+                async with async_session_maker() as db:
+                    job = await db.get(KBRebuildJob, job_id)
+                    if job is None:
+                        return
+                    _rebuild_doc_patch(
+                        job, doc_id, status="succeeded", chunkCount=len(texts)
+                    )
+                    job.rebuilt_docs = int(job.rebuilt_docs or 0) + 1
+                    job.updated_at = _now_iso()
+                    await db.commit()
+            except Exception as e:
+                message = str(e).strip() or e.__class__.__name__
+                logger.error("全量重建文档「%s」失败：%s", title, message)
+                failures.append(
+                    {"documentId": doc_id, "title": title, "error": message[:500]}
+                )
+                async with async_session_maker() as db:
+                    job = await db.get(KBRebuildJob, job_id)
+                    if job is None:
+                        return
+                    _rebuild_doc_patch(job, doc_id, status="failed", errorMessage=message[:500])
+                    job.failed_docs = int(job.failed_docs or 0) + 1
+                    job.updated_at = _now_iso()
+                    await db.commit()
+
+        duration_ms = int((time.monotonic() - started) * 1000)
+        async with async_session_maker() as db:
+            job = await db.get(KBRebuildJob, job_id)
+            if job is None:
+                return
+            job.phase = "finalizing"
+            job.updated_at = _now_iso()
+
+            # 重建期间管理员又切了模型：拒绝用旧任务的向量覆盖新选用，要求重新发起
+            current_runtime = await model_runtime.resolve_embed_config(db)
+            if (
+                current_runtime.model != runtime.model
+                or current_runtime.dimension != runtime.dimension
+            ):
+                job.status = "failed"
+                job.phase = "done"
+                job.error_message = "重建期间嵌入模型配置再次变更，未写入任何变更，请重新发起全量重建"
+                job.result_json = json.dumps(
+                    {
+                        "succeeded": int(job.rebuilt_docs or 0),
+                        "failed": int(job.failed_docs or 0),
+                        "failures": failures,
+                        "durationMs": duration_ms,
+                    },
+                    ensure_ascii=False,
+                )
+                job.finished_at = _now_iso()
+                await db.commit()
+                return
+
+            if failures:
+                # 一篇失败即整批不写入：旧切片从未被删除，无需回滚
+                job.status = "failed"
+                job.phase = "done"
+                job.error_message = f"{len(failures)} 篇文档重建失败，未写入任何变更"
+                job.result_json = json.dumps(
+                    {
+                        "succeeded": int(job.rebuilt_docs or 0),
+                        "failed": len(failures),
+                        "failures": failures,
+                        "durationMs": duration_ms,
+                    },
+                    ensure_ascii=False,
+                )
+                job.finished_at = _now_iso()
+                await db.commit()
+                return
+
+            # 备份旧切片 + 原子换入：整批在一个事务里，读者只会看到重建前或重建后
+            old_chunks = (await db.execute(select(KBChunk))).scalars().all()
+            for chunk in old_chunks:
+                db.add(
+                    KBRebuildBackupChunk(
+                        job_id=job_id,
+                        document_id=chunk.document_id,
+                        chunk_index=chunk.chunk_index,
+                        heading=chunk.heading,
+                        content=chunk.content,
+                        embedding=chunk.embedding,
+                        char_count=chunk.char_count,
+                        original_chunk_id=chunk.id,
+                    )
+                )
+            await db.execute(text("DELETE FROM kb_chunks_fts"))
+            await db.execute(delete(KBChunk))
+
+            new_chunks: list[KBChunk] = []
+            for doc_id, chunks in staged.items():
+                for item in chunks:
+                    new_chunks.append(
+                        KBChunk(
+                            document_id=doc_id,
+                            chunk_index=item["chunkIndex"],
+                            heading=item["heading"],
+                            content=item["content"],
+                            embedding=item["embedding"],
+                            char_count=item["charCount"],
+                        )
+                    )
+            if new_chunks:
+                db.add_all(new_chunks)
+                await db.flush()
+                await db.execute(
+                    text(
+                        "INSERT INTO kb_chunks_fts(rowid, content) "
+                        "SELECT id, content FROM kb_chunks"
+                    )
+                )
+            for meta in docs_meta:
+                doc = await db.get(KBDocument, int(meta.get("documentId") or 0))
+                if doc is not None:
+                    doc.chunk_count = len(staged.get(int(doc.id), []))
+                    doc.status = "ready"
+                    doc.error_message = ""
+                    doc.update_time = _now_iso()
+
+            await _set_setting(db, "embed_model", runtime.model)
+            await _set_setting(db, "embed_dim", runtime.dimension)
+            await _del_setting(db, "embed_pending_rebuild")
+            await bump_index_version(db)
+
+            job.status = "succeeded"
+            job.phase = "done"
+            job.has_backup = 1
+            job.result_json = json.dumps(
+                {
+                    "succeeded": int(job.rebuilt_docs or 0),
+                    "failed": 0,
+                    "failures": [],
+                    "durationMs": duration_ms,
+                    "chunkCount": len(new_chunks),
+                },
+                ensure_ascii=False,
+            )
+            job.finished_at = _now_iso()
+            job.updated_at = _now_iso()
+            await db.commit()
+
+        # 索引热更新：index_version 变化让下次检索自动重建；这里主动重建一次并复核
+        # 向量可用性，让 vector_available=False 的运行中进程立刻恢复，全程不重启后端。
+        async with async_session_maker() as db:
+            await kb_index.index.ensure_loaded(db)
+            await kb_index.refresh_vector_available(db)
+    except Exception as e:
+        logger.exception("全量重建任务 %s 异常：%s", job_id, e)
+        try:
+            async with async_session_maker() as db:
+                job = await db.get(KBRebuildJob, job_id)
+                if job is not None:
+                    job.status = "failed"
+                    job.phase = "done"
+                    job.error_message = f"重建任务异常：{str(e)[:800]}"
+                    job.result_json = json.dumps(
+                        {
+                            "succeeded": int(job.rebuilt_docs or 0),
+                            "failed": int(job.failed_docs or 0),
+                            "failures": failures,
+                            "durationMs": int((time.monotonic() - started) * 1000),
+                        },
+                        ensure_ascii=False,
+                    )
+                    job.finished_at = _now_iso()
+                    job.updated_at = _now_iso()
+                    await db.commit()
+        except Exception:
+            logger.exception("全量重建失败状态落库失败：%s", job_id)
+    finally:
+        _REBUILD_TASKS.pop(job_id, None)
+
+
+@router.post("/admin/embed/rebuild/start")
+async def admin_embed_rebuild_start(
+    req: Optional[_EmbedRebuildStartReq] = None,
+    db: AsyncSession = Depends(get_db),
+    _admin=Depends(require_admin),
+):
+    """启动全量重建（异步）。已有任务在跑时直接返回该任务，保证重复点击幂等。"""
+    async with _REBUILD_LOCK:
+        running = (
+            await db.execute(
+                select(KBRebuildJob)
+                .where(KBRebuildJob.status == "running")
+                .order_by(KBRebuildJob.created_at.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if running is not None:
+            return _envelope(
+                {"jobId": running.id, "alreadyRunning": True, "totalDocs": running.total_docs}
+            )
+
+        runtime = await model_runtime.resolve_embed_config(db)
+        settings_snapshot: dict[str, Optional[str]] = {}
+        for key in ("embed_model", "embed_dim", "embed_pending_rebuild"):
+            settings_snapshot[key] = await _get_setting(db, key)
+        # 回滚要还原「选用」本身，否则只还原向量却仍选用新模型，等于没回滚
+        selection_row = (
+            await db.execute(
+                text(
+                    "SELECT value FROM model_selections WHERE key = :k"
+                ),
+                {"k": model_runtime.EMBED_SELECTION_KEY},
+            )
+        ).first()
+        settings_snapshot["_embedModelConfigId"] = (
+            str(selection_row[0]) if selection_row else None
+        )
+
+        documents = (await db.execute(select(KBDocument).order_by(KBDocument.id))).scalars().all()
+        docs_json = [
+            {
+                "documentId": doc.id,
+                "title": doc.title,
+                "status": "queued",
+                "errorMessage": "",
+                "chunkCount": doc.chunk_count,
+            }
+            for doc in documents
+        ]
+        job_id = uuid.uuid4().hex
+        job = KBRebuildJob(
+            id=job_id,
+            status="running",
+            phase="preparing",
+            target_model=runtime.model,
+            target_dimension=runtime.dimension,
+            source=runtime.source or "effective",
+            total_docs=len(documents),
+            docs_json=json.dumps(docs_json, ensure_ascii=False),
+            settings_backup_json=json.dumps(settings_snapshot, ensure_ascii=False),
+            created_at=_now_iso(),
+            updated_at=_now_iso(),
+        )
+        db.add(job)
+        await db.commit()
+        _REBUILD_TASKS[job_id] = asyncio.create_task(_run_rebuild_job(job_id))
+        return _envelope(
+            {
+                "jobId": job_id,
+                "alreadyRunning": False,
+                "totalDocs": len(documents),
+                "targetModel": runtime.model,
+                "targetDimension": runtime.dimension,
+                "remark": (req.remark if req else "")[:255],
+            }
+        )
+
+
+def _paged(items: list[dict], page: int, page_size: int) -> list[dict]:
+    start = (page - 1) * page_size
+    return items[start : start + page_size]
+
+
+@router.get("/admin/embed/rebuild/progress")
+async def admin_embed_rebuild_progress(
+    job_id: Optional[str] = Query(default=None, alias="jobId"),
+    running_page: int = Query(default=1, alias="runningPage", ge=1),
+    queued_page: int = Query(default=1, alias="queuedPage", ge=1),
+    page_size: int = Query(default=10, alias="pageSize", ge=1, le=100),
+    db: AsyncSession = Depends(get_db),
+    _admin=Depends(require_admin),
+):
+    """重建进度：总百分比 + 正在重建 / 排队中文档分页（默认每页 10 条）。"""
+    if job_id:
+        job = await db.get(KBRebuildJob, job_id)
+    else:
+        job = (
+            await db.execute(
+                select(KBRebuildJob)
+                .order_by(KBRebuildJob.created_at.desc(), KBRebuildJob.id.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+    if job is None:
+        return _envelope(
+            {
+                "hasJob": False,
+                "status": "idle",
+                "percent": 0,
+                "running": {"items": [], "total": 0, "page": running_page, "pageSize": page_size},
+                "queued": {"items": [], "total": 0, "page": queued_page, "pageSize": page_size},
+            }
+        )
+
+    docs = json.loads(job.docs_json or "[]")
+    running = [item for item in docs if item.get("status") == "running"]
+    queued = [item for item in docs if item.get("status") == "queued"]
+    total = int(job.total_docs or len(docs))
+    percent = min(100, int(round((int(job.rebuilt_docs or 0) * 100) / total))) if total else 0
+    return _envelope(
+        {
+            "hasJob": True,
+            "jobId": job.id,
+            "status": job.status,
+            "phase": job.phase,
+            "targetModel": job.target_model,
+            "targetDimension": job.target_dimension,
+            "totalDocs": total,
+            "rebuiltDocs": int(job.rebuilt_docs or 0),
+            "failedDocs": int(job.failed_docs or 0),
+            "percent": percent,
+            "currentDoc": (
+                {"documentId": job.current_doc_id, "title": job.current_doc_title}
+                if job.current_doc_id
+                else None
+            ),
+            "running": {
+                "items": _paged(running, running_page, page_size),
+                "total": len(running),
+                "page": running_page,
+                "pageSize": page_size,
+            },
+            "queued": {
+                "items": _paged(queued, queued_page, page_size),
+                "total": len(queued),
+                "page": queued_page,
+                "pageSize": page_size,
+            },
+            "result": json.loads(job.result_json or "{}"),
+            "errorMessage": job.error_message,
+            "canRollback": bool(job.has_backup and job.status in ("succeeded", "failed")),
+            "createdAt": job.created_at,
+            "finishedAt": job.finished_at,
+        }
+    )
+
+
+@router.post("/admin/embed/rebuild/rollback")
+async def admin_embed_rebuild_rollback(
+    req: Optional[_EmbedRebuildRollbackReq] = None,
+    db: AsyncSession = Depends(get_db),
+    _admin=Depends(require_admin),
+):
+    """回滚到重建前：还原旧切片 + kb_settings 快照，并 bump index_version 让检索自愈。"""
+    job_id = (req.job_id if req else "").strip()
+    async with _REBUILD_LOCK:
+        if job_id:
+            job = await db.get(KBRebuildJob, job_id)
+        else:
+            job = (
+                await db.execute(
+                    select(KBRebuildJob)
+                    .where(KBRebuildJob.status == "succeeded")
+                    .order_by(KBRebuildJob.created_at.desc())
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+        if job is None:
+            raise HTTPException(status_code=404, detail="没有可回滚的重建任务")
+        if job.status == "running":
+            raise HTTPException(status_code=409, detail="重建进行中，无法回滚")
+        if job.status == "rolled_back":
+            return _envelope({"jobId": job.id, "rolledBack": False, "message": "该任务已回滚"})
+        if not job.has_backup:
+            return _envelope(
+                {"jobId": job.id, "rolledBack": False, "message": "该任务未写入变更，无需回滚"}
+            )
+
+        backups = (
+            await db.execute(
+                select(KBRebuildBackupChunk).where(KBRebuildBackupChunk.job_id == job.id)
+            )
+        ).scalars().all()
+        await db.execute(text("DELETE FROM kb_chunks_fts"))
+        await db.execute(delete(KBChunk))
+        for backup in backups:
+            db.add(
+                KBChunk(
+                    id=backup.original_chunk_id,
+                    document_id=backup.document_id,
+                    chunk_index=backup.chunk_index,
+                    heading=backup.heading,
+                    content=backup.content,
+                    embedding=backup.embedding,
+                    char_count=backup.char_count,
+                )
+            )
+        await db.flush()
+        if backups:
+            await db.execute(
+                text(
+                    "INSERT INTO kb_chunks_fts(rowid, content) "
+                    "SELECT id, content FROM kb_chunks"
+                )
+            )
+        settings_snapshot = json.loads(job.settings_backup_json or "{}")
+        for key, value in settings_snapshot.items():
+            if value is None:
+                await _del_setting(db, key)
+            elif key == "_embedModelConfigId":
+                # 伪键：还原模型选用本身，否则向量回滚了却仍选用新模型
+                existing = (
+                    await db.execute(
+                        text(
+                            "SELECT value FROM model_selections WHERE key = :k"
+                        ),
+                        {"k": model_runtime.EMBED_SELECTION_KEY},
+                    )
+                ).first()
+                if value:
+                    await db.execute(
+                        text(
+                            "INSERT INTO model_selections(key, value) VALUES(:k, :v) "
+                            "ON CONFLICT(key) DO UPDATE SET value = :v"
+                        ),
+                        {"k": model_runtime.EMBED_SELECTION_KEY, "v": value},
+                    )
+                elif existing:
+                    await db.execute(
+                        text("DELETE FROM model_selections WHERE key = :k"),
+                        {"k": model_runtime.EMBED_SELECTION_KEY},
+                    )
+            else:
+                await _set_setting(db, key, value)
+        await bump_index_version(db)
+        job.status = "rolled_back"
+        job.phase = "done"
+        job.updated_at = _now_iso()
+        job.finished_at = _now_iso()
+        await db.commit()
+
+    async with async_session_maker() as db:
+        await kb_index.refresh_vector_available(db)
+    return _envelope({"jobId": job.id, "rolledBack": True, "message": "已回滚到重建前状态"})
 
 
 # ── MCP Server 管理（P1 §2.1 / §2.2，require_admin，包络正常） ────
@@ -3247,6 +3887,22 @@ async def startup_check() -> None:
         )
     if not fts_available:
         logger.error("SQLite 不支持 FTS5，全文检索不可用（仅向量检索）")
+
+    # FLPR-22：进程崩溃 / 重启会留下 status='running' 的孤儿重建任务，启动时统一置失败，
+    # 避免前端永远轮询一个不会再推进的任务。未提交的新切片从未写入，旧索引保持原样。
+    async with async_session_maker() as db:
+        stale = (
+            await db.execute(select(KBRebuildJob).where(KBRebuildJob.status == "running"))
+        ).scalars().all()
+        for job in stale:
+            job.status = "failed"
+            job.phase = "done"
+            job.error_message = "服务重启导致重建任务中断，未写入任何变更"
+            job.finished_at = _now_iso()
+            job.updated_at = _now_iso()
+        if stale:
+            await db.commit()
+            logger.warning("已清理 %d 个中断的全量重建任务", len(stale))
 
     asyncio.create_task(_warm_index())
     # Agent 模式下 MCP 配置变更即时生效（每轮实时读库）；记录版本号便于排查

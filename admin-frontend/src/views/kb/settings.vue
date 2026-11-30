@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onUnmounted } from "vue";
+import { useRoute } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { Plus, Refresh, Delete, Connection } from "@element-plus/icons-vue";
 import {
@@ -16,6 +17,18 @@ import {
   getModelSelections,
   updateModelSelections
 } from "@/api/model";
+import {
+  getKBStats,
+  precheckKBEmbed,
+  startKBRebuild,
+  getKBRebuildProgress,
+  rollbackKBRebuild
+} from "@/api/kb";
+import type {
+  KBStats,
+  KBEmbedPrecheck,
+  KBRebuildProgress
+} from "@/api/kb";
 import type {
   ModelProvider,
   ModelProviderInput,
@@ -446,13 +459,273 @@ const saveSelection = async () => {
   }
 };
 
+// ── FLPR-22：tab 拆分 + 嵌入模型引导式全量重建 ───────────────────
+const route = useRoute();
+const activeTab = ref<"chat" | "embed">(route.query.tab === "embed" ? "embed" : "chat");
+const kbStats = ref<KBStats | null>(null);
+const statsLoading = ref(false);
+
+const fetchStats = async () => {
+  statsLoading.value = true;
+  try {
+    kbStats.value = await getKBStats();
+  } catch (e: any) {
+    ElMessage.error(e.message || "获取知识库统计失败");
+  } finally {
+    statsLoading.value = false;
+  }
+};
+
+// 候选配置：优先选用已配置的 embed 模型定义；内联字段只用于未落库预检
+const embedCandidateId = ref<number | null>(null);
+const embedCandidateModel = ref("");
+const embedCandidateBaseUrl = ref("");
+const embedCandidateApiKey = ref("");
+const embedCandidateDimension = ref(1024);
+
+watch(embedCandidateId, id => {
+  const cfg = embedConfigs.value.find(c => c.id === id);
+  if (!cfg) return;
+  embedCandidateModel.value = cfg.model;
+  embedCandidateDimension.value =
+    "dimension" in cfg.param ? Number((cfg.param as { dimension: number }).dimension) : 1024;
+  embedCandidateBaseUrl.value =
+    providers.value.find(p => p.id === cfg.providerId)?.baseUrl || "";
+  embedCandidateApiKey.value = ""; // 明文永不下发：留空 = 用已保存密钥
+});
+
+const precheckResult = ref<KBEmbedPrecheck | null>(null);
+const prechecking = ref(false);
+const rebuildRemark = ref("");
+const rebuildStarting = ref(false);
+const rebuildPhase = ref<"idle" | "precheck" | "confirm" | "rebuilding" | "done">("idle");
+
+const candidatePayload = () => ({
+  configId: embedCandidateId.value || undefined,
+  model: embedCandidateModel.value.trim(),
+  baseUrl: embedCandidateBaseUrl.value.trim(),
+  apiKey: embedCandidateApiKey.value.trim() || undefined,
+  dimension: embedCandidateDimension.value
+});
+
+const diffRows = computed(() => [
+  {
+    label: "库内记录",
+    model: kbStats.value?.embedModel || "—",
+    dimension: kbStats.value?.embedDim ?? "—"
+  },
+  {
+    label: "当前生效",
+    model: kbStats.value?.effectiveEmbedModel || "—",
+    dimension: kbStats.value?.effectiveEmbedDim ?? "—"
+  },
+  {
+    label: "候选配置",
+    model: embedCandidateModel.value || "—",
+    dimension: embedCandidateDimension.value || "—"
+  }
+]);
+
+const statusLabel = (status: string) =>
+  ({
+    idle: "未开始",
+    running: "重建中",
+    succeeded: "已完成",
+    failed: "失败",
+    rolled_back: "已回滚"
+  }[status] || status);
+
+const statusTagType = (status: string) =>
+  status === "succeeded" ? "success" : status === "failed" ? "danger" : status === "running" ? "warning" : "info";
+
+const runPrecheck = async () => {
+  prechecking.value = true;
+  precheckResult.value = null;
+  try {
+    precheckResult.value = await precheckKBEmbed(candidatePayload());
+    if (!precheckResult.value.ok) {
+      ElMessage.error(precheckResult.value.message || "预检未通过");
+    }
+  } catch (e: any) {
+    ElMessage.error(e.message || "预检失败");
+  } finally {
+    prechecking.value = false;
+  }
+};
+
+const progress = ref<KBRebuildProgress | null>(null);
+const currentJobId = ref("");
+const runningPage = ref(1);
+const queuedPage = ref(1);
+let pollTimer: ReturnType<typeof setInterval> | undefined;
+
+const stopPolling = () => {
+  if (pollTimer) {
+    clearInterval(pollTimer);
+    pollTimer = undefined;
+  }
+};
+
+const fetchProgress = async () => {
+  try {
+    const res = await getKBRebuildProgress({
+      jobId: currentJobId.value || undefined,
+      runningPage: runningPage.value,
+      queuedPage: queuedPage.value,
+      pageSize: 10
+    });
+    progress.value = res;
+    if (res.hasJob && res.jobId) currentJobId.value = res.jobId;
+    if (res.status !== "running") {
+      stopPolling();
+      rebuildPhase.value = res.status === "succeeded" || res.status === "failed" ? "done" : "idle";
+      await Promise.all([fetchStats(), fetchSelection()]);
+    }
+  } catch {
+    // 轮询失败不打断操作；重建结束时会再拉一次
+  }
+};
+
+const startPolling = (jobId?: string) => {
+  stopPolling();
+  if (jobId) currentJobId.value = jobId;
+  fetchProgress();
+  pollTimer = setInterval(fetchProgress, 2000);
+};
+
+/** 预检（不落库）→ 二次确认 → 备份 → 异步重建 → 进度/结果 */
+const saveAndRebuild = async () => {
+  precheckResult.value = null;
+  rebuildPhase.value = "precheck";
+  prechecking.value = true;
+  try {
+    precheckResult.value = await precheckKBEmbed(candidatePayload());
+  } catch (e: any) {
+    ElMessage.error(e.message || "预检失败");
+    precheckResult.value = null;
+  } finally {
+    prechecking.value = false;
+  }
+  if (!precheckResult.value?.ok) {
+    rebuildPhase.value = "idle";
+    ElMessage.error(precheckResult.value?.message || "预检未通过，未提交重建");
+    return;
+  }
+  if (!precheckResult.value.dimensionMatch) {
+    rebuildPhase.value = "idle";
+    ElMessage.error(
+      `上游真实维度 ${precheckResult.value.actualDimension} 与配置维度 ${precheckResult.value.configuredDimension} 不一致，` +
+        "请先在「模型定义」中修正维度后再重建"
+    );
+    return;
+  }
+
+  const target = precheckResult.value;
+  try {
+    await ElMessageBox.confirm(
+      `候选模型 ${target.model}，真实维度 ${target.actualDimension}，配置维度 ${target.configuredDimension}。` +
+        `将忽略 MD5 重嵌全部 ${kbStats.value?.documentCount ?? "—"} 篇文档（含手动新增），` +
+        `重建前自动备份旧索引，完成后不重启后端即恢复向量检索。确认开始？`,
+      "引导式全量重建 · 二次确认",
+      { type: "warning", confirmButtonText: "确认重建", cancelButtonText: "取消" }
+    );
+  } catch {
+    rebuildPhase.value = "idle";
+    return;
+  }
+
+  rebuildStarting.value = true;
+  rebuildPhase.value = "confirm";
+  try {
+    const currentId = selection.value?.embedModelConfigId ?? null;
+    const wanted = embedCandidateId.value || null;
+    if (currentId !== wanted) {
+      selection.value = await updateModelSelections({
+        chatModelConfigId: selection.value?.chatModelConfigId ?? null,
+        embedModelConfigId: wanted
+      });
+      chatSelectionId.value = selection.value.chatModelConfigId;
+      embedSelectionId.value = selection.value.embedModelConfigId;
+    }
+    const res = await startKBRebuild({ remark: rebuildRemark.value });
+    rebuildPhase.value = "rebuilding";
+    ElMessage.success(
+      res.alreadyRunning ? "已有重建任务进行中，正在接入进度" : "已提交全量重建，正在备份并重嵌"
+    );
+    startPolling(res.jobId);
+  } catch (e: any) {
+    rebuildPhase.value = "idle";
+    ElMessage.error(e.message || "提交全量重建失败");
+  } finally {
+    rebuildStarting.value = false;
+  }
+};
+
+const onRollback = async () => {
+  try {
+    await ElMessageBox.confirm(
+      "将恢复重建前的全部切片、模型选用与配置标记，并重新触发索引热更新。确认回滚？",
+      "回滚到重建前状态",
+      { type: "warning", confirmButtonText: "确认回滚", cancelButtonText: "取消" }
+    );
+  } catch {
+    return;
+  }
+  try {
+    const res = await rollbackKBRebuild(currentJobId.value || undefined);
+    ElMessage.success(res.message || "已回滚");
+    await Promise.all([fetchStats(), fetchSelection(), fetchProgress()]);
+  } catch (e: any) {
+    ElMessage.error(e.message || "回滚失败");
+  }
+};
+
+const openRebuildGuide = () => {
+  activeTab.value = "embed";
+};
+
+// 嵌入 tab 内直接新增向量提供商 / 模型定义，无需切回对话 tab
+const openEmbedProviderCreate = () => {
+  openProviderCreate();
+  providerType.value = "embed";
+};
+const openEmbedConfigCreate = () => {
+  openConfigCreate();
+  configType.value = "embed";
+};
+
+watch(activeTab, tab => {
+  if (tab === "embed") {
+    if (!embedCandidateId.value && selection.value?.embedModelConfigId) {
+      embedCandidateId.value = selection.value.embedModelConfigId;
+    }
+    if (!embedCandidateModel.value) {
+      embedCandidateModel.value = kbStats.value?.effectiveEmbedModel || "";
+      embedCandidateBaseUrl.value =
+        providers.value.find(p => p.type === "embed")?.baseUrl || "";
+      embedCandidateDimension.value = kbStats.value?.effectiveEmbedDim || 1024;
+    }
+    fetchStats();
+    fetchProgress();
+  } else {
+    stopPolling();
+  }
+});
+
 onMounted(() => {
   onNarrow(mqNarrow);
   mqNarrow.addEventListener("change", onNarrow);
-  fetchAll();
+  fetchAll().then(() => {
+    embedCandidateId.value = selection.value?.embedModelConfigId ?? null;
+    if (route.query.tab === "embed") {
+      fetchStats();
+      fetchProgress();
+    }
+  });
 });
 onUnmounted(() => {
   mqNarrow.removeEventListener("change", onNarrow);
+  stopPolling();
 });
 </script>
 
@@ -474,6 +747,8 @@ onUnmounted(() => {
       <el-button :icon="Refresh" :loading="loading" @click="fetchAll">刷新</el-button>
     </div>
 
+    <el-tabs v-model="activeTab" class="kb-settings-tabs">
+      <el-tab-pane label="对话模型" name="chat">
     <!-- 1. 模型提供商 -->
     <section class="model-section">
       <div class="section-head">
@@ -648,6 +923,212 @@ onUnmounted(() => {
         </el-form-item>
       </el-form>
     </section>
+      </el-tab-pane>
+
+      <el-tab-pane label="嵌入模型" name="embed">
+        <el-alert
+          v-if="selection?.embedPendingRebuild || (kbStats && !kbStats.dimConsistent)"
+          type="warning"
+          :closable="false"
+          show-icon
+          title="嵌入模型配置已变更，文档尚未按新模型重建"
+          class="rebuild-alert clickable-alert"
+          @click="openRebuildGuide"
+        >
+          检索结果可能异常。点击下方「保存选用并全量重建」按候选配置重嵌全部文档（含手动新增），完成后不重启后端即恢复向量检索。
+        </el-alert>
+
+        <section class="model-section" v-loading="statsLoading">
+          <div class="section-head">
+            <h3>候选嵌入配置</h3>
+            <span class="head-count">预检不落库 · 仅测试连通性与真实维度</span>
+            <span class="embed-quick-actions">
+              <el-button size="small" @click="openEmbedProviderCreate">新增向量提供商</el-button>
+              <el-button size="small" @click="openEmbedConfigCreate">新增向量模型</el-button>
+            </span>
+          </div>
+          <el-form
+            :label-position="isNarrow ? 'top' : 'right'"
+            :label-width="isNarrow ? 'auto' : '130px'"
+          >
+            <el-form-item label="向量模型定义">
+              <el-select
+                v-model="embedCandidateId"
+                clearable
+                placeholder="未配置（回退 .env）"
+                class="selection-select"
+              >
+                <el-option
+                  v-for="c in embedConfigs"
+                  :key="c.id"
+                  :label="configOptionLabel(c)"
+                  :value="c.id"
+                />
+              </el-select>
+              <div class="form-hint">选择已配置的向量模型，Base URL / 维度自动带出；API Key 只写不读</div>
+            </el-form-item>
+            <el-form-item label="模型 ID">
+              <el-input v-model="embedCandidateModel" placeholder="如 BAAI/bge-m3" />
+            </el-form-item>
+            <el-form-item label="Base URL">
+              <el-input v-model="embedCandidateBaseUrl" placeholder="https://api.example.com/v1" />
+            </el-form-item>
+            <el-form-item label="向量维度">
+              <el-input-number
+                v-model="embedCandidateDimension"
+                :min="1"
+                :step="128"
+                controls-position="right"
+                class="full-width"
+              />
+            </el-form-item>
+            <el-form-item label="临时 API Key">
+              <el-input
+                v-model="embedCandidateApiKey"
+                type="password"
+                show-password
+                placeholder="仅用于本次预检，不落库；留空 = 使用已保存密钥"
+              />
+            </el-form-item>
+            <el-form-item>
+              <el-button :loading="prechecking" :icon="Connection" @click="runPrecheck">
+                测试连接并验证真实维度
+              </el-button>
+              <el-button
+                type="primary"
+                :loading="rebuildStarting"
+                :disabled="prechecking"
+                @click="saveAndRebuild"
+              >
+                保存选用并全量重建
+              </el-button>
+            </el-form-item>
+          </el-form>
+        </section>
+
+        <section class="model-section">
+          <div class="section-head"><h3>配置差异比对</h3></div>
+          <div class="table-wrap">
+            <el-table :data="diffRows" border size="small">
+              <el-table-column prop="label" label="来源" width="100" />
+              <el-table-column prop="model" label="嵌入模型" min-width="200" show-overflow-tooltip />
+              <el-table-column prop="dimension" label="维度" width="90" />
+            </el-table>
+          </div>
+          <div class="form-hint">
+            库内记录来自最后一次重建；当前生效取平台选用（空则 .env）。模型名或维度任一不一致都不会标绿。
+          </div>
+        </section>
+
+        <el-alert
+          v-if="precheckResult"
+          :type="precheckResult.ok ? 'success' : 'error'"
+          :closable="false"
+          show-icon
+          :title="precheckResult.message"
+          class="rebuild-alert"
+        >
+          <template #default>
+            <div>候选模型 {{ precheckResult.model }} · {{ precheckResult.baseUrl }}</div>
+            <div>
+              配置维度 {{ precheckResult.configuredDimension }} · 真实维度 {{ precheckResult.actualDimension }} ·
+              耗时 {{ precheckResult.latencyMs }} ms
+              <el-tag v-if="precheckResult.dimensionMatch" type="success" size="small">维度一致</el-tag>
+              <el-tag v-else type="danger" size="small">维度不一致</el-tag>
+            </div>
+          </template>
+        </el-alert>
+
+        <section class="model-section" v-if="progress?.hasJob">
+          <div class="section-head">
+            <h3>重建进度</h3>
+            <el-tag :type="statusTagType(progress.status)" size="small">
+              {{ statusLabel(progress.status) }}
+            </el-tag>
+          </div>
+          <el-progress
+            :percentage="progress.percent"
+            :status="
+              progress.status === 'failed'
+                ? 'exception'
+                : progress.status === 'succeeded'
+                  ? 'success'
+                  : undefined
+            "
+          />
+          <div class="form-hint">
+            已重建 {{ progress.rebuiltDocs }} / {{ progress.totalDocs }} · 失败 {{ progress.failedDocs }} ·
+            当前：{{ progress.currentDoc?.title || '—' }}
+          </div>
+
+          <div class="rebuild-list-head">正在重建（{{ progress.running.total }}）</div>
+          <div class="table-wrap">
+            <el-table :data="progress.running.items" border size="small" v-loading="progress.status === 'running'">
+              <el-table-column prop="documentId" label="ID" width="80" />
+              <el-table-column prop="title" label="文档" min-width="220" show-overflow-tooltip />
+              <el-table-column prop="chunkCount" label="切片数" width="90" />
+              <el-table-column prop="errorMessage" label="错误" min-width="180" show-overflow-tooltip />
+            </el-table>
+          </div>
+          <el-pagination
+            v-model:current-page="runningPage"
+            :page-size="10"
+            :total="progress.running.total"
+            layout="total, prev, pager, next"
+            @current-change="fetchProgress"
+          />
+
+          <div class="rebuild-list-head">排队中（{{ progress.queued.total }}）</div>
+          <div class="table-wrap">
+            <el-table :data="progress.queued.items" border size="small">
+              <el-table-column prop="documentId" label="ID" width="80" />
+              <el-table-column prop="title" label="文档" min-width="220" show-overflow-tooltip />
+              <el-table-column prop="chunkCount" label="切片数" width="90" />
+            </el-table>
+          </div>
+          <el-pagination
+            v-model:current-page="queuedPage"
+            :page-size="10"
+            :total="progress.queued.total"
+            layout="total, prev, pager, next"
+            @current-change="fetchProgress"
+          />
+
+          <el-alert
+            v-if="progress.status === 'succeeded' || progress.status === 'failed'"
+            :type="progress.status === 'succeeded' ? 'success' : 'error'"
+            :closable="false"
+            show-icon
+            :title="progress.status === 'succeeded' ? '全量重建完成' : '全量重建失败'"
+            class="rebuild-alert"
+          >
+            <template #default>
+              <div>
+                成功 {{ progress.result?.succeeded ?? 0 }} 篇 · 失败 {{ progress.result?.failed ?? 0 }} 篇 ·
+                耗时 {{ progress.result?.durationMs ?? 0 }} ms
+              </div>
+              <div v-if="progress.result?.failures?.length">
+                <div v-for="f in progress.result.failures" :key="f.documentId" class="failure-row">
+                  {{ f.title }}：{{ f.error }}
+                </div>
+              </div>
+              <div v-if="progress.errorMessage">{{ progress.errorMessage }}</div>
+              <div v-if="progress.status === 'succeeded'">向量检索已恢复，服务端无需重启。</div>
+            </template>
+          </el-alert>
+
+          <el-button
+            v-if="progress.canRollback"
+            type="warning"
+            plain
+            :loading="rebuildStarting"
+            @click="onRollback"
+          >
+            回滚到重建前状态
+          </el-button>
+        </section>
+      </el-tab-pane>
+    </el-tabs>
 
     <!-- 提供商新增 / 编辑 -->
     <el-dialog
@@ -796,7 +1277,7 @@ onUnmounted(() => {
             />
           </el-form-item>
           <div class="form-hint embed-hint">
-            更改向量维度会影响已入库索引，需要全量重建（FLPR-22）。
+            更改向量维度会影响已入库索引：保存配置后请到「客服设置 - 嵌入模型」tab 预检并发起全量重建。
           </div>
         </template>
       </el-form>
@@ -936,6 +1417,30 @@ onUnmounted(() => {
 }
 .rebuild-alert {
   margin-bottom: 12px;
+}
+.clickable-alert {
+  cursor: pointer;
+}
+.embed-quick-actions {
+  display: inline-flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.rebuild-list-head {
+  margin: 16px 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--el-text-color-primary);
+}
+.failure-row {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--el-text-color-regular);
+  word-break: break-all;
+}
+.el-pagination {
+  margin-top: 8px;
+  flex-wrap: wrap;
 }
 .result-body {
   min-height: 80px;
