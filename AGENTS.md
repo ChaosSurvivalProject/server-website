@@ -28,7 +28,7 @@ cd admin-frontend && pnpm install && pnpm dev                      # 后台管�
 
 ## 知识库 / 智能客服规约
 
-完整规约见 [docs/agents/kb.md](docs/agents/kb.md)。硬性禁区：知识库是唯一数据源，Wiki 是其用户侧可视化（后台文档树录入一次即完成正文落库与索引热更新）；索引热更新是设计点（**服务端不需重启**，别改成"重启生效"）；限流状态在进程内（多 worker 必须换共享存储）；RAG 内部实现已自 2026-11-12 改用 LangChain 组件（覆盖原"不引 LangChain"决策，**不要引入 `langchain-community`**，依赖以 `backend/requirements.txt` 为准）；流式渲染必须复用 `frontend/src/utils/markdown.js` 管线。
+完整规约见 [docs/agents/kb.md](docs/agents/kb.md)。硬性禁区：知识库是唯一数据源，Wiki 是其用户侧可视化（后台文档树录入一次即完成正文落库与索引热更新）；索引热更新是设计点（**服务端不需重启**，别改成"重启生效"）；**嵌入模型/维度变更必须走引导式全量重建（预检不落库 → 二次确认 → 备份 → 异步重建 → 进度/回滚），重建忽略 MD5 且覆盖 manual 文档，失败零写入，成功不重启即恢复向量检索**；限流状态在进程内（多 worker 必须换共享存储）；RAG 内部实现已自 2026-11-12 改用 LangChain 组件（覆盖原"不引 LangChain"决策，**不要引入 `langchain-community`**，依赖以 `backend/requirements.txt` 为准）；流式渲染必须复用 `frontend/src/utils/markdown.js` 管线。
 
 ## 员工名片模块规约
 
