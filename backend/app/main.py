@@ -9,6 +9,7 @@ Endpoints:
   /api/admin/mail/*                  官方邮箱推送（管理员：群发/单发 + 记录 + 收件人）
   /api/faction-beta/*                阵营对战玩法内测资格申请
   /api/kb/*                          智能客服 / 知识库树（/api/kb/chat SSE 包络例外之一）
+  /api/models/*                      平台级模型提供商 / 定义 / 选用（FLPR-85；密钥缺失时不注册）
   /wiki/*                            知识库 SSR 展示（完整 HTML，非 SPA）
   /api/staff/*                       工作人员名片（公开 + 管理员）
   /api/forum/*                       社区论坛（公开 + 登录用户 + 管理员）
@@ -29,6 +30,7 @@ from .database import BASE_DIR, init_db, get_db
 from .monitor import router as monitor_router, load_servers
 from . import kb as kb_module
 from . import kb_view as kb_view_module
+from . import secret_crypto
 from . import staff as staff_module
 from . import forum as forum_module
 from . import messages as messages_module
@@ -87,6 +89,16 @@ app.include_router(faction_beta_router, prefix="/api")
 
 # 知识库 / 智能客服（/api/kb/info、/api/kb/chat SSE、/api/kb/admin/*）
 app.include_router(kb_module.router, prefix="/api")
+
+# 平台级模型配置（FLPR-85，与 /api/kb/* 平级）。MODEL_SECRET_KEY 缺失或非法时
+# 不注册整组路由，知识库继续回落 .env 默认能力（零回归），并写出告警日志。
+if secret_crypto.available():
+    from .ai_models import router as ai_models_router
+
+    app.include_router(ai_models_router, prefix="/api")
+    logger.info("平台模型管理接口 /api/models/* 已注册")
+else:
+    logger.warning("MODEL_SECRET_KEY 未配置或非法：/api/models/* 未注册，客服回落 .env 默认配置")
 
 # 知识库 SSR 展示（/wiki/*、/wiki/sitemap.xml；非 /api 前缀，完整 HTML 非 SPA）
 app.include_router(kb_view_module.router)

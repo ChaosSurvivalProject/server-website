@@ -110,6 +110,13 @@ GITHUB = GitHubConfig(
 )
 
 
+# ── 平台级模型密钥（FLPR-85）────────────────────────────────────
+# AES-256-GCM 主密钥：标准 Base64 文本解码后为 32 字节，来自环境变量 / .env。
+# 不落库、不进代码仓库、不出现在任何响应 / 日志 / 堆栈；仅 secret_crypto 使用。
+# 缺失或非法时 /api/models/* 不注册，回落 .env 的 KB_CHAT_* / KB_EMBED_* 能力不受影响。
+MODEL_SECRET_KEY = _env_str("MODEL_SECRET_KEY")
+
+
 @dataclass(frozen=True)
 class KBConfig:
     # 总开关

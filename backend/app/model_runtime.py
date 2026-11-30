@@ -1,0 +1,273 @@
+"""平台级模型配置的“生效值解析”（FLPR-85）。
+
+职责：把 ``model_selections`` → ``model_configs`` → ``model_providers`` 解析成
+对话 / 嵌入客户端可直接使用的运行时配置；任一环节缺失或异常一律回落 .env 的
+``KB.chat_*`` / ``KB.embed_*``，保证全新部署（只有 .env）行为与现状完全一致。
+
+本模块**不依赖 FastAPI / kb.py**，只依赖 config + database + secret_crypto，
+因此 ai_models 路由、kb_llm、kb_ingest、kb_index、kb_retrieve 都能安全复用，
+不构成循环导入。
+
+安全红线：明文 api_key 只在内存中短暂存在，绝不进 DB / 日志 / 响应。
+"""
+import json
+import logging
+from dataclasses import dataclass, field
+from typing import Any, Optional
+
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from . import secret_crypto
+from .config import KB
+from .database import ModelConfig, ModelProvider
+
+logger = logging.getLogger("uvicorn.error")
+
+CHAT_SELECTION_KEY = "chatModelConfigId"
+EMBED_SELECTION_KEY = "embedModelConfigId"
+
+REASONING_EFFORT_VALUES = ("off", "low", "high", "max")
+DEFAULT_REASONING_EFFORT = "high"
+
+
+# ── 运行时配置对象 ────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class ChatRuntimeConfig:
+    """对话模型生效配置。source=platform（后台选用）| env（.env 回落）。"""
+
+    model: str
+    base_url: str
+    api_key: str
+    extra_body: dict[str, Any] = field(default_factory=dict)
+    max_output_tokens: int = 0
+    reasoning_effort: str = DEFAULT_REASONING_EFFORT
+    context_window: int = 0          # 仅展示/校验，0 = 未知（.env 回落时）
+    provider_id: int = 0             # 缓存分档键（0 = .env 默认）
+    config_id: int = 0               # 当前选用的 model_configs.id（0 = .env 默认）
+    source: str = "env"
+
+
+@dataclass(frozen=True)
+class EmbedRuntimeConfig:
+    """嵌入模型生效配置。source=platform（后台选用）| env（.env 回落）。"""
+
+    model: str
+    base_url: str
+    api_key: str
+    dimension: int = 0
+    provider_id: int = 0
+    config_id: int = 0
+    source: str = "env"
+
+
+# ── param 归一化（路由校验与运行时解析共用同一口径） ───────────────
+
+
+def normalize_reasoning_effort(value: str | None) -> str:
+    v = (value or "").strip().lower()
+    return v if v in REASONING_EFFORT_VALUES else DEFAULT_REASONING_EFFORT
+
+
+def _as_positive_int(value: Any, default: int) -> int:
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        return default
+    return n if n > 0 else default
+
+
+def normalize_chat_param(param: dict[str, Any] | None) -> dict[str, Any]:
+    """chat 模型 param：contextWindow / maxOutputTokens / reasoningEffort / extraBody。
+
+    缺省值取 .env 的平台默认（max_output_tokens / chat_reasoning_effort /
+    chat_extra_body）；contextWindow 无 .env 对应项，缺省 0（未知，仅展示）。
+    """
+    p = param if isinstance(param, dict) else {}
+    extra = p.get("extraBody")
+    if not isinstance(extra, dict):
+        extra = dict(KB.chat_extra_body)
+    return {
+        "contextWindow": _as_positive_int(p.get("contextWindow"), 0),
+        "maxOutputTokens": _as_positive_int(p.get("maxOutputTokens"), KB.max_output_tokens),
+        "reasoningEffort": normalize_reasoning_effort(p.get("reasoningEffort")),
+        "extraBody": dict(extra),
+    }
+
+
+def normalize_embed_param(param: dict[str, Any] | None) -> dict[str, Any]:
+    """embed 模型 param：dimension（缺省回落 .env 的 KB_EMBED_DIM）。"""
+    p = param if isinstance(param, dict) else {}
+    return {"dimension": _as_positive_int(p.get("dimension"), KB.embed_dim)}
+
+
+def _parse_json_param(raw: str | None) -> dict[str, Any]:
+    if not raw:
+        return {}
+    try:
+        obj = json.loads(raw)
+    except (json.JSONDecodeError, TypeError):
+        logger.warning("模型配置 param 不是合法 JSON，按空配置回落默认值")
+        return {}
+    return obj if isinstance(obj, dict) else {}
+
+
+# ── kb_settings 读写（不 import kb.py，避免循环依赖） ─────────────
+
+
+async def get_kb_setting(db: AsyncSession, key: str) -> Optional[str]:
+    row = (await db.execute(text("SELECT value FROM kb_settings WHERE key = :k"), {"k": key})).first()
+    return row[0] if row else None
+
+
+async def set_kb_setting(db: AsyncSession, key: str, value) -> None:
+    await db.execute(
+        text(
+            "INSERT INTO kb_settings(key, value) VALUES(:k, :v) "
+            "ON CONFLICT(key) DO UPDATE SET value = :v"
+        ),
+        {"k": key, "v": str(value)},
+    )
+
+
+async def del_kb_setting(db: AsyncSession, key: str) -> None:
+    await db.execute(text("DELETE FROM kb_settings WHERE key = :k"), {"k": key})
+
+
+def _selection_id(raw: Optional[str]) -> int:
+    try:
+        return int((raw or "").strip())
+    except (TypeError, ValueError):
+        return 0
+
+
+# ── .env 回落（与改造前完全一致） ─────────────────────────────────
+
+
+def env_chat_config(effort: str = "", model: str = "", response_effort: str = "") -> ChatRuntimeConfig:
+    """构造 .env 默认口径的对话配置。
+
+    effort / model 显式入参优先（保留 P0 兼容调用）；response_effort 是
+    kb_settings.chat_reasoning_effort 的后台覆盖值（仅平台选用为空时生效）。
+    """
+    chosen_model = (model or "").strip() or KB.chat_model
+    chosen_effort = normalize_reasoning_effort(
+        (effort or "").strip() or response_effort or KB.chat_reasoning_effort
+    )
+    return ChatRuntimeConfig(
+        model=chosen_model,
+        base_url=KB.chat_base_url,
+        api_key=KB.chat_api_key,
+        extra_body=dict(KB.chat_extra_body),
+        max_output_tokens=KB.max_output_tokens,
+        reasoning_effort=chosen_effort,
+        context_window=0,
+        provider_id=0,
+        config_id=0,
+        source="env",
+    )
+
+
+def env_embed_config() -> EmbedRuntimeConfig:
+    return EmbedRuntimeConfig(
+        model=KB.embed_model,
+        base_url=KB.embed_base_url,
+        api_key=KB.embed_api_key,
+        dimension=KB.embed_dim,
+        provider_id=0,
+        config_id=0,
+        source="env",
+    )
+
+
+# ── 平台选用解析 ──────────────────────────────────────────────────
+
+
+async def _resolve_provider_config(
+    db: AsyncSession, selection_key: str, expected_type: str
+) -> Optional[tuple[ModelConfig, ModelProvider]]:
+    row = await db.execute(text("SELECT value FROM model_selections WHERE key = :k"), {"k": selection_key})
+    record = row.first()
+    config_id = _selection_id(record[0] if record else None)
+    if config_id <= 0:
+        return None
+    result = await db.execute(
+        select(ModelConfig, ModelProvider)
+        .join(ModelProvider, ModelConfig.provider_id == ModelProvider.id)
+        .where(ModelConfig.id == config_id, ModelProvider.type == expected_type)
+    )
+    pair = result.first()
+    if not pair:
+        logger.warning("模型选用 %s=%s 无有效 %s 配置，回落 .env", selection_key, config_id, expected_type)
+        return None
+    return pair[0], pair[1]
+
+
+def _decrypt_or_empty(ciphertext: str, provider_id: int) -> str:
+    if not ciphertext:
+        return ""
+    if not secret_crypto.available():
+        logger.warning("模型 api_key 主密钥不可用，provider=%s 的密钥按空处理（回落 .env 默认）", provider_id)
+        return ""
+    try:
+        return secret_crypto.decrypt(ciphertext, provider_id)
+    except (secret_crypto.CiphertextInvalid, secret_crypto.SecretKeyUnavailable) as e:
+        logger.warning("模型 api_key 解密失败，provider=%s：%s（回落 .env 默认）", provider_id, e)
+        return ""
+
+
+async def _env_chat_fallback(db: AsyncSession) -> ChatRuntimeConfig:
+    """.env 回落，并兼容旧后台「客服设置」写入的 kb_settings.chat_model /
+    chat_reasoning_effort 覆盖（升级前已配置的部署不因本次改造失效）。"""
+    return env_chat_config(
+        model=await get_kb_setting(db, "chat_model") or "",
+        response_effort=await get_kb_setting(db, "chat_reasoning_effort"),
+    )
+
+
+async def resolve_chat_config(db: AsyncSession) -> ChatRuntimeConfig:
+    """按当前选用解析对话模型；未配置/损坏时回落 .env（含 kb_settings 旧覆盖）。"""
+    pair = await _resolve_provider_config(db, CHAT_SELECTION_KEY, "chat")
+    if pair is None:
+        return await _env_chat_fallback(db)
+    config, provider = pair
+    param = normalize_chat_param(_parse_json_param(config.param))
+    api_key = _decrypt_or_empty(provider.api_key, provider.id)
+    if provider.api_key and not api_key:
+        # 有密文但解不开：整体回落 .env，避免拿错 key 打上游
+        return await _env_chat_fallback(db)
+    return ChatRuntimeConfig(
+        model=(config.model or "").strip() or KB.chat_model,
+        base_url=(provider.base_url or "").strip() or KB.chat_base_url,
+        api_key=api_key,
+        extra_body=param["extraBody"],
+        max_output_tokens=param["maxOutputTokens"],
+        reasoning_effort=param["reasoningEffort"],
+        context_window=param["contextWindow"],
+        provider_id=provider.id,
+        config_id=config.id,
+        source="platform",
+    )
+
+
+async def resolve_embed_config(db: AsyncSession) -> EmbedRuntimeConfig:
+    """按当前选用解析嵌入模型；未配置/损坏时回落 .env。"""
+    pair = await _resolve_provider_config(db, EMBED_SELECTION_KEY, "embed")
+    if pair is None:
+        return env_embed_config()
+    config, provider = pair
+    param = normalize_embed_param(_parse_json_param(config.param))
+    api_key = _decrypt_or_empty(provider.api_key, provider.id)
+    if provider.api_key and not api_key:
+        return env_embed_config()
+    return EmbedRuntimeConfig(
+        model=(config.model or "").strip() or KB.embed_model,
+        base_url=(provider.base_url or "").strip() or KB.embed_base_url,
+        api_key=api_key,
+        dimension=param["dimension"],
+        provider_id=provider.id,
+        config_id=config.id,
+        source="platform",
+    )

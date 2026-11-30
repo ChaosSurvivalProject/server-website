@@ -47,7 +47,7 @@ from sqlalchemy import delete, func, select, text
 from sqlalchemy import bindparam
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from . import kb_agent, kb_index, kb_ingest, kb_llm, kb_retrieve, monitor
+from . import kb_agent, kb_index, kb_ingest, kb_llm, kb_retrieve, model_runtime, monitor
 from .config import KB
 from .crud import _TZ as BEIJING_TZ
 from .database import (
@@ -231,6 +231,10 @@ class KBStatsOut(BaseModel):
     actual_dims: dict[str, int] = Field(default_factory=dict, alias="actualDims")  # 全库实际切片维度分布
     total_chars: int = Field(..., alias="totalChars")
     vector_enabled: bool = Field(..., alias="vectorEnabled")
+    # FLPR-85：嵌入配置是否已变更待全量重建（重建流程归 FLPR-22，本任务不执行）
+    embed_pending_rebuild: bool = Field(default=False, alias="embedPendingRebuild")
+    effective_embed_model: str = Field(default="", alias="effectiveEmbedModel")
+    effective_embed_dim: int = Field(default=0, alias="effectiveEmbedDim")
 
 
 def _doc_out(doc: KBDocument, *, include_content: bool = True) -> dict:
@@ -349,8 +353,10 @@ async def _ingest_document(
     now = _now_iso()
     try:
         # 同步 httpx 批量 Embedding 放线程池，避免阻塞事件循环（约 1-3s）
+        # FLPR-85：按当前嵌入选用解析生效配置（平台优先，空则 .env）
+        embed_runtime = await model_runtime.resolve_embed_config(db)
         blobs = await asyncio.to_thread(
-            kb_ingest.embed_documents, [piece.content for piece in pieces]
+            kb_ingest.embed_documents, [piece.content for piece in pieces], embed_runtime
         )
     except kb_ingest.KBIngestError as e:
         logger.error("知识库文档「%s」Embedding 失败：%s", title, e)
@@ -435,8 +441,9 @@ async def _ingest_document(
         ),
         {"did": doc.id},
     )
-    await _set_setting(db, "embed_model", KB.embed_model)
-    await _set_setting(db, "embed_dim", KB.embed_dim)
+    # FLPR-85：记录本次实际使用的嵌入模型/维度（平台选用优先，空则 .env）
+    await _set_setting(db, "embed_model", embed_runtime.model)
+    await _set_setting(db, "embed_dim", embed_runtime.dimension)
     await bump_index_version(db)
     await db.commit()
     await db.refresh(doc)
@@ -622,14 +629,17 @@ async def _chat_stream(
     """
     producer: asyncio.Task | None = None
     try:
-        # 每轮对话实时读思考强度与对话模型（后台可改、即时生效；缺省回落 .env）
-        reasoning_effort = await _get_reasoning_effort(db)
-        chat_model = await _get_chat_model(db)
+        # 每轮对话实时解析平台生效配置（选用 → model_configs + provider；空则回落 .env）。
+        # 后台切换模型 / 思考强度后下一次对话即生效，无需重启后端。
+        chat_runtime = await model_runtime.resolve_chat_config(db)
+        reasoning_effort = chat_runtime.reasoning_effort
+        chat_model = chat_runtime.model
         if KB.agent_enabled:
             async for item in _agent_stream(
                 request=request, db=db, ip=ip, message=message,
                 history=history, user_id=user_id, username=username,
                 reasoning_effort=reasoning_effort, chat_model=chat_model,
+                chat_runtime=chat_runtime,
             ):
                 yield item
             return
@@ -657,7 +667,9 @@ async def _chat_stream(
 
             async def _produce() -> None:
                 try:
-                    async for kind, piece in kb_llm.stream_chat(messages, reasoning_effort, chat_model):
+                    async for kind, piece in kb_llm.stream_chat(
+                        messages, reasoning_effort, chat_model, runtime=chat_runtime
+                    ):
                         queue.put_nowait((kind, piece))
                 except asyncio.CancelledError:
                     raise
@@ -719,13 +731,14 @@ async def _agent_stream(
     username: str,
     reasoning_effort: str = "",
     chat_model: str = "",
+    chat_runtime=None,
 ):
     """Agentic RAG 流：Agent 循环放独立任务 + 队列（与 P0 相同的背压/保活/断连形态）。
 
     kb_agent.stream_agent yield ("reasoning"|"delta"|"sources", payload)；
     工具链路帧经 on_tool_event 回调直接入队（{"tool": {...}}，§4.1）。
     reasoning_effort 为思考强度（off/low/high/max）、chat_model 为对话模型（空则回落 .env），
-    均透传给 Agent 模型。
+    chat_runtime 为平台解析出的生效配置（含 base_url / api_key / param），均透传给 Agent 模型。
     """
     queue: asyncio.Queue = asyncio.Queue()
 
@@ -768,6 +781,7 @@ async def _agent_stream(
                 db=db, message=message, history=history,
                 user_id=user_id, username=username, on_tool_event=on_tool_event,
                 reasoning_effort=reasoning_effort, chat_model=chat_model,
+                chat_runtime=chat_runtime,
             ):
                 if kind == "reasoning":
                     # 思考分段：思考态内的后续 token 不切（否则每个 token 拆一个块）；
@@ -844,8 +858,8 @@ async def kb_info(db: AsyncSession = Depends(get_db)):
             "greeting": KB.greeting,
             # 首屏示例问题文案由主站环境变量（VITE_CHAT_WIDGET_FAQ）提供，此字段预留
             "faq": [],
-            # 当前生效模型（后台可覆盖；未配置回落 .env）
-            "model": await _get_chat_model(db),
+            # 当前生效模型（平台选用优先；未配置回落 .env 含 kb_settings 旧覆盖）
+            "model": (await model_runtime.resolve_chat_config(db)).model,
         }
     )
 
@@ -1429,8 +1443,9 @@ async def admin_reindex_document(
     if not chunks:
         raise HTTPException(status_code=400, detail="该文档没有切片，无法重建")
     try:
+        embed_runtime = await model_runtime.resolve_embed_config(db)
         blobs = await asyncio.to_thread(
-            kb_ingest.embed_documents, [chunk.content for chunk in chunks]
+            kb_ingest.embed_documents, [chunk.content for chunk in chunks], embed_runtime
         )
     except kb_ingest.KBIngestError as e:
         logger.error("知识库文档「%s」重建向量失败：%s", doc.title, e)
@@ -1446,8 +1461,8 @@ async def admin_reindex_document(
     doc.status = "ready"
     doc.error_message = ""
     doc.update_time = _now_iso()
-    await _set_setting(db, "embed_model", KB.embed_model)
-    await _set_setting(db, "embed_dim", KB.embed_dim)
+    await _set_setting(db, "embed_model", embed_runtime.model)
+    await _set_setting(db, "embed_dim", embed_runtime.dimension)
     await bump_index_version(db)
     await db.commit()
     await db.refresh(doc)
@@ -1506,15 +1521,17 @@ async def admin_stats(
     index_version = await _get_setting(db, "index_version") or "0"
     embed_dim_setting = await _get_setting(db, "embed_dim")
     embed_model_setting = await _get_setting(db, "embed_model")
+    pending_rebuild = await _get_setting(db, "embed_pending_rebuild")
+    effective = await model_runtime.resolve_embed_config(db)  # 平台选用优先，空则 .env
     dim_report = await _actual_dim_report(db)
     dim_consistent = (
         bool(embed_model_setting)
-        and embed_model_setting == KB.embed_model
+        and embed_model_setting == effective.model
         and embed_dim_setting is not None
         and str(embed_dim_setting).strip().lstrip("-").isdigit()
-        and int(embed_dim_setting) == KB.embed_dim
+        and int(embed_dim_setting) == effective.dimension
         and dim_report["null_vectors"] == 0
-        and all(int(dim) == KB.embed_dim for dim in dim_report["dims"])
+        and all(int(dim) == effective.dimension for dim in dim_report["dims"])
     )
     return _envelope(
         KBStatsOut(
@@ -1528,6 +1545,9 @@ async def admin_stats(
             actual_dims=dim_report["dims"],
             total_chars=int(total_chars),
             vector_enabled=KB.vector_enabled and kb_index.vector_available and fts_available,
+            embed_pending_rebuild=(pending_rebuild or "").strip() == "1",
+            effective_embed_model=effective.model,
+            effective_embed_dim=effective.dimension,
         ).model_dump(by_alias=True)
     )
 

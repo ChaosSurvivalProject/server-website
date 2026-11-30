@@ -7,18 +7,27 @@
 
 思考强度（2026-11-18 新增）：默认走 DeepSeek 原生字段
 ``enable_thinking`` + ``reasoning_effort(low/high/max)``，默认均衡档 high，
-由后台「客服设置」实时配置（kb_settings.chat_reasoning_effort），见下方常量说明。
+由后台实时配置（平台模型配置的 param.reasoningEffort；未配置选用时回落
+kb_settings.chat_reasoning_effort / .env），见下方常量说明。
+
+FLPR-85：生效配置由 ``model_runtime.resolve_chat_config`` 每轮实时解析（选用 →
+model_configs.param + provider.base_url/api_key，明文只在内存）；本模块按
+(provider, 模型, 思考强度, base_url, 密钥指纹, 参数) 分档缓存客户端，切换后下一轮
+对话即生效、无需重启。runtime 省略时回落 .env，行为与改造前一致。
 
 调用方式：``async for kind, text in stream_chat(messages)``，
 kind ∈ {"reasoning", "delta"}；网络/上游异常抛 KBUpstreamError，
 由 SSE 生成器统一转成 {"error": ...} 帧。
 """
+import json
 import logging
-from functools import lru_cache
+import threading
 
 from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, SystemMessage
 from langchain_openai import ChatOpenAI
 
+from . import model_runtime as _model_runtime
+from . import secret_crypto as _secret_crypto
 from .config import KB
 
 logger = logging.getLogger("uvicorn.error")
@@ -103,29 +112,54 @@ def _resolve_model(model: str | None) -> str:
     return m or KB.chat_model
 
 
-@lru_cache(maxsize=32)
-def _get_model(effort: str = "", model: str = "") -> ChatOpenAI:
-    """按 (思考强度, 对话模型) 分档缓存 ChatOpenAI（惰性构造：真正发起对话时才读配置建客户端）。
+# 进程内模型客户端缓存（按档位分键，切换后下一轮生效；不放明文密钥）
+_MODEL_CACHE: dict[tuple, ReasoningChatOpenAI] = {}
+_MODEL_CACHE_LOCK = threading.Lock()
 
-    effort / model 均由每次对话实时读库得到（后台「客服设置」可改、即时生效）；
-    这里按组合分别缓存，避免每轮重建客户端，同时保证改档/改模型后下一次对话即生效
-    （不同档位/模型是不同的缓存键）。"""
-    extra_body = dict(KB.chat_extra_body)
-    # 用 extra_body 透传 max_tokens：LangChain 1.x 会把构造参数 max_tokens
-    # 自动改名为 max_completion_tokens，而 DeepSeek 等兼容端点只认 max_tokens。
-    extra_body.setdefault("max_tokens", KB.max_output_tokens)
-    # 思考强度：enable_thinking + reasoning_effort（KB_CHAT_EXTRA_BODY 显式字段优先）
-    for _k, _v in reasoning_extra_body(effort).items():
-        extra_body.setdefault(_k, _v)
-    return ReasoningChatOpenAI(
-        model=_resolve_model(model),
-        api_key=KB.chat_api_key or "not-needed",
-        base_url=KB.chat_base_url,
-        streaming=True,
-        max_retries=1,
-        timeout=TIMEOUT,
-        extra_body=extra_body,
+
+def _get_model(effort: str = "", model: str = "", runtime=None) -> ChatOpenAI:
+    """按 (provider, 模型, 思考强度, 上游地址, 密钥指纹, 参数) 分档缓存 ChatOpenAI。
+
+    runtime 由 kb.py 每轮对话从平台选用实时解析（或 .env 回落）；不同档位是不同
+    缓存键，因此后台切换模型 / 思考强度后下一轮对话即生效，无需重启后端。
+    缓存键只放密钥指纹，不放明文 api_key（避免 repr / 堆栈泄漏）。
+    """
+    rt = runtime or _model_runtime.env_chat_config(effort=effort, model=model)
+    chosen_effort = (effort or "").strip() or _model_runtime.normalize_reasoning_effort(rt.reasoning_effort)
+    key = (
+        rt.provider_id,
+        rt.config_id,
+        rt.model,
+        chosen_effort,
+        rt.base_url,
+        _secret_crypto.fingerprint(rt.api_key),
+        json.dumps(rt.extra_body, sort_keys=True, ensure_ascii=False, default=str),
+        rt.max_output_tokens,
     )
+    with _MODEL_CACHE_LOCK:
+        cached = _MODEL_CACHE.get(key)
+        if cached is not None:
+            return cached
+        extra_body = dict(rt.extra_body)
+        # 用 extra_body 透传 max_tokens：LangChain 1.x 会把构造参数 max_tokens
+        # 自动改名为 max_completion_tokens，而 DeepSeek 等兼容端点只认 max_tokens。
+        extra_body.setdefault("max_tokens", rt.max_output_tokens or KB.max_output_tokens)
+        # 思考强度：enable_thinking + reasoning_effort（param.extraBody 显式字段优先）
+        for _k, _v in reasoning_extra_body(chosen_effort).items():
+            extra_body.setdefault(_k, _v)
+        client = ReasoningChatOpenAI(
+            model=_resolve_model(rt.model),
+            api_key=rt.api_key or "not-needed",
+            base_url=rt.base_url,
+            streaming=True,
+            max_retries=1,
+            timeout=TIMEOUT,
+            extra_body=extra_body,
+        )
+        if len(_MODEL_CACHE) >= 32:  # 简单 FIFO：最多保留 32 档，防止长期切换堆积
+            _MODEL_CACHE.pop(next(iter(_MODEL_CACHE)))
+        _MODEL_CACHE[key] = client
+        return client
 
 
 def _to_lc_messages(messages: list[dict]) -> list:
@@ -173,9 +207,9 @@ def _split_chunk(chunk) -> tuple[str, str]:
     return "".join(reasoning_parts), "".join(text_parts)
 
 
-def get_model(effort: str = "", model: str = "") -> ChatOpenAI:
-    """暴露进程内（按思考强度 + 对话模型分档的）模型单例（kb_agent 复用）。"""
-    return _get_model(effort, model)
+def get_model(effort: str = "", model: str = "", runtime=None) -> ChatOpenAI:
+    """暴露进程内模型单例；kb_agent 复用。runtime 为平台解析出的生效配置（可空）。"""
+    return _get_model(effort, model, runtime)
 
 
 def split_chunk(chunk) -> tuple[str, str]:
@@ -183,15 +217,14 @@ def split_chunk(chunk) -> tuple[str, str]:
     return _split_chunk(chunk)
 
 
-async def stream_chat(messages: list[dict], effort: str = "", model: str = ""):
+async def stream_chat(messages: list[dict], effort: str = "", model: str = "", runtime=None):
     """流式对话：逐段 yield ("reasoning"|"delta", text)。
 
-    effort 为思考强度（off/low/high/max，见模块顶部说明），空值取默认均衡档；
-    model 为空则用 .env 的 KB_CHAT_MODEL。异常统一包成 KBUpstreamError；
-    连接生命周期由 ``astream`` 的异步生成器保证，被关闭（aclose/CancelledError）
-    时底层连接随之释放（断连感知的关键）。
+    effort 为思考强度（off/low/high/max）；runtime 为 model_runtime 解析出的平台生效配置，
+    传入后以其 base_url / api_key / param 为准，空则完全回落 .env。异常统一包成
+    KBUpstreamError；连接生命周期由 ``astream`` 的异步生成器保证。
     """
-    model = _get_model(effort, model)
+    model = _get_model(effort, model, runtime)
     try:
         async for chunk in model.astream(_to_lc_messages(messages)):
             reasoning, content = _split_chunk(chunk)

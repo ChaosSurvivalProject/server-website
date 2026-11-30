@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Optional
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
-from sqlalchemy import Float, Integer, LargeBinary, String, Text, UniqueConstraint, select
+from sqlalchemy import Float, ForeignKey, Integer, LargeBinary, String, Text, UniqueConstraint, select
 from sqlalchemy import event
 from sqlalchemy.pool import NullPool
 
@@ -732,6 +732,54 @@ class KBSetting(Base):
     """知识库键值设置（index_version / embed_model / embed_dim / kb_schema_version / mcp_version）。"""
 
     __tablename__ = "kb_settings"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    value: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+
+
+# ── 平台级模型配置（FLPR-85，与知识库解耦，客服只是消费方之一）──────
+# 设计要点：无 kb_ 前缀；provider.type 仅 chat / embed（无 both）；模型类型由 provider
+# 推导，model_configs 不设 scene/用途字段；当前选用独立 KV 表，不放 kb_settings。
+
+
+class ModelProvider(Base):
+    """模型提供商：type 仅 chat / embed；api_key 存 AES-256-GCM 密文串，绝不明文下发。"""
+
+    __tablename__ = "model_providers"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    type: Mapped[str] = mapped_column(String(16), nullable=False)  # chat | embed
+    base_url: Mapped[str] = mapped_column(String(512), nullable=False, default="", server_default="")
+    api_key: Mapped[str] = mapped_column(String(512), nullable=False, default="", server_default="")  # 密文
+    extra_body: Mapped[str] = mapped_column(Text, nullable=False, default="{}", server_default="{}")  # JSON 文本
+    remark: Mapped[str] = mapped_column(String(255), nullable=False, default="", server_default="")
+    create_time: Mapped[str] = mapped_column(String(30), nullable=False)
+    update_time: Mapped[str] = mapped_column(String(30), nullable=False)
+
+
+class ModelConfig(Base):
+    """模型定义：param 为 JSON 文本，字段按 provider.type 渲染/校验；无 scene 字段。"""
+
+    __tablename__ = "model_configs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    provider_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("model_providers.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    model: Mapped[str] = mapped_column(String(200), nullable=False)
+    display_name: Mapped[str] = mapped_column(String(128), nullable=False, default="", server_default="")
+    param: Mapped[str] = mapped_column(Text, nullable=False, default="{}", server_default="{}")
+    create_time: Mapped[str] = mapped_column(String(30), nullable=False)
+    update_time: Mapped[str] = mapped_column(String(30), nullable=False)
+
+    __table_args__ = (UniqueConstraint("provider_id", "model", name="uq_model_config_provider_model"),)
+
+
+class ModelSelection(Base):
+    """当前选用（独立表）：key = chatModelConfigId / embedModelConfigId，value = model_configs.id。"""
+
+    __tablename__ = "model_selections"
 
     key: Mapped[str] = mapped_column(String(64), primary_key=True)
     value: Mapped[str] = mapped_column(String(255), nullable=False, default="")
