@@ -182,8 +182,10 @@ SSR 展示路由（非 `/api` 前缀，直出完整 HTML、不依赖 JS）：
 | PUT | `/api/kb/admin/mcp/tools/batch-toggle` | 按 Server 批量勾选/取消 |
 | GET | `/api/kb/admin/tool-config` | 内置检索工具配置（§2.3 系统级常驻） |
 | PUT | `/api/kb/admin/tool-config` | 更新内置工具配置（工具名/描述/Top-K/命中阈值，即时生效） |
-| GET | `/api/kb/admin/chat-config` | 客服模型设置（**需管理员**；返回生效 `model` + `modelDefault`(\.env) + `modelConfigured` + `baseUrl` + 当前思考强度 `reasoningEffort` 与可选项 `options`） |
-| PUT | `/api/kb/admin/chat-config` | 更新对话模型 / 思考强度（**需管理员**；body: `{model?: string, reasoningEffort: off\|low\|high\|max}`；`model` 传空串 = 清除覆盖回退 `.env`、省略 = 不改动；写 `kb_settings.chat_model` / `chat_reasoning_effort`，**即时生效**、无需重启） |
+| GET | `/api/kb/admin/chat-config` | 思考强度设置 + 当前平台选用模型只读展示（**需管理员**；`model` 取自平台选用，`modelConfigured`=是否已选用，`modelDefault`/`baseUrl` 恒空。**对话模型在「AI设置 - 模型配置」维护，见 `/api/models/*`**） |
+| PUT | `/api/kb/admin/chat-config` | 更新思考强度（**需管理员**；body: `{reasoningEffort: off\|low\|high\|max}`；`model` 字段保留兼容但忽略，不再写 `kb_settings.chat_model`；**即时生效**、无需重启） |
+| GET | `/api/kb/admin/enabled` | 读取智能客服启用状态（**需管理员**；`enabled`=页面开关、`effective`=实际对外状态、`reason`/`reasonHint`=未启用原因、`envEnabled`=服务端 KB_ENABLED） |
+| PUT | `/api/kb/admin/enabled` | 切换智能客服页面开关（**需管理员**；body: `{enabled: boolean}`；开启时校验对话/向量模型均已选用否则 400；写 `kb_settings.kb_enabled`，**即时生效**、无需重启） |
 | GET | `/api/kb/admin/models` | 拉取上游网关可用模型列表（**需管理员**；代理 `GET {KB_CHAT_BASE_URL}/models`，返回 `{models:[{id,name,ownedBy,reasoning}], count}`；供后台「获取模型列表」按钮选模型回填，失败 502） |
 
 MCP 鉴权（2026-11-15）：HTTP/SSE 支持 `authType` 三选——`none` 无鉴权 / `bearer`（`Authorization: Bearer <authToken>`）/ `api_key`（自定义头 `apiKeyHeader`，空 = `X-API-Key`，值为 `authToken`）；`headers` 是额外自定义头（同名时鉴权值优先）。stdio 走 `env` 注入子进程环境变量（MCP 标准，HTTP/SSE 的 env 无意义会被忽略）；stdio 与 HTTP 的凭据字段互斥，切换传输时由后端自动清理对应字段。
@@ -454,7 +456,7 @@ python3 staff_expire.py --dry-run   # 只统计，不写库
 | GET | `/api/kb/info` | 智能客服元信息（见本文「知识库 / 智能客服」一节） |
 | POST | `/api/kb/chat` | 智能客服流式问答（SSE，两个包络例外之一） |
 | GET | `/api/messages/stream` | 站内信实时推送（SSE，另一个包络例外；见「站内信」一节） |
-| * | `/api/kb/admin/mcp/*`、`/api/kb/admin/tool-config`、`/api/kb/admin/tool-logs`、`/api/kb/admin/chat-config`、`/api/kb/admin/models` | 智能客服 P1：MCP Server 管理 / 工具白名单 / 内置工具配置 / 调用审计 / 客服模型设置（模型+思考强度）/ 上游模型列表（见「MCP 扩展」小节） |
+| * | `/api/kb/admin/mcp/*`、`/api/kb/admin/tool-config`、`/api/kb/admin/tool-logs`、`/api/kb/admin/chat-config`、`/api/kb/admin/enabled`、`/api/kb/admin/models` | 智能客服 P1：MCP Server 管理 / 工具白名单 / 内置工具配置 / 调用审计 / 思考强度设置 / 启用开关 / 上游模型列表（见「MCP 扩展」小节） |
 
 ## 图片上传
 

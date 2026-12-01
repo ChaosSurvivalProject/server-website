@@ -106,12 +106,15 @@ export type ProviderModelList = {
   count: number;
 };
 
-/** 当前选用（SelectionsOut：null 表示未配置，回退 .env） */
+/** 当前选用（SelectionsOut：null 表示未选用，客服不再回退 .env） */
 export type ModelSelection = {
   chatModelConfigId: number | null;
   embedModelConfigId: number | null;
   chatModelConfig: ModelConfig | null;
   embedModelConfig: ModelConfig | null;
+  /** 2026-12-01：是否已选用平台模型（false = 客服将显示未配置警告且不可用） */
+  chatConfigured: boolean;
+  embedConfigured: boolean;
   chatDefault: { model: string; baseUrl: string };
   embedDefault: { model: string; dimension: number; baseUrl: string };
   embedPendingRebuild: boolean;

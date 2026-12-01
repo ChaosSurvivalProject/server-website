@@ -433,6 +433,25 @@ export const getKBToolConfig = () => {
   return http.request<KBToolConfig>("get", "/api/kb/admin/tool-config");
 };
 
+/** 智能客服启用状态（页面开关；effective 为实际对外状态） */
+export type KBEnabledState = {
+  enabled: boolean;
+  effective: boolean;
+  reason: string;
+  reasonHint: string;
+  envEnabled: boolean;
+};
+
+/** 读取智能客服启用状态 */
+export const getKBEnabled = () => {
+  return http.request<KBEnabledState>("get", "/api/kb/admin/enabled");
+};
+
+/** 切换智能客服页面开关（开启要求对话/向量模型都已选用，即时生效） */
+export const setKBEnabled = (enabled: boolean) => {
+  return http.request<KBEnabledState>("put", "/api/kb/admin/enabled", { data: { enabled } });
+};
+
 /** 内置工具配置更新（即时生效） */
 export const updateKBToolConfig = (data: KBToolConfig) => {
   return http.request<KBToolConfig>("put", "/api/kb/admin/tool-config", { data });

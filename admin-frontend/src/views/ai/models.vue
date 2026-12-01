@@ -381,7 +381,7 @@ const saveConfig = async () => {
 
 const onDeleteConfig = (row: ModelConfig) => {
   ElMessageBox.confirm(
-    `删除「${row.displayName}」？已选用该配置的场合会自动回退 .env。`,
+    `删除「${row.displayName}」？已选用该配置的场合将变为未配置，智能客服会提示模型未配置。`,
     "删除模型列表配置",
     { type: "warning", confirmButtonText: "删除", cancelButtonText: "取消" }
   )

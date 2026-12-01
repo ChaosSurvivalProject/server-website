@@ -79,10 +79,40 @@ router = APIRouter(prefix="/kb", tags=["kb"])
 
 
 class _State:
-    enabled = False  # KB_ENABLED 且密钥齐备才为 True；/kb/chat 据此 503
+    enabled = False  # 兼容旧引用：启动期 env 基线；实际对外以 kb_enabled(db) 动态判定为准
 
 
 state = _State()
+
+# 2026-12-01：智能客服启用改为「页面开关（kb_settings.kb_enabled）+ 模型已选用」动态判定。
+# .env 的 KB_ENABLED 仅作 DB 无值时的初始默认；开关 / 模型变化即时生效，服务端无需重启。
+_KB_ENABLED_KEY = "kb_enabled"
+
+
+async def kb_enabled(db: AsyncSession) -> tuple[bool, str]:
+    """返回 (是否启用, 未启用原因)。env 总开关 → DB 页面开关 → 对话/向量模型选用。"""
+    if not KB.enabled:
+        return False, "env_disabled"
+    row = (await db.execute(text("SELECT value FROM kb_settings WHERE key = :k"), {"k": _KB_ENABLED_KEY})).first()
+    # DB 无值 = 复用 .env 的 KB_ENABLED 作为初始默认（升级前的部署不会因改造被关掉）
+    page_on = (str(row[0]).strip() == "1") if row else bool(KB.enabled)
+    if not page_on:
+        return False, "page_disabled"
+    chat_rt = await model_runtime.resolve_chat_config(db)
+    if not chat_rt.configured:
+        return False, "chat_model_missing"
+    embed_rt = await model_runtime.resolve_embed_config(db)
+    if not embed_rt.configured:
+        return False, "embed_model_missing"
+    return True, ""
+
+
+_KB_DISABLED_HINT = {
+    "env_disabled": "智能客服未启用（服务端 KB_ENABLED=0）",
+    "page_disabled": "智能客服已在后台关闭",
+    "chat_model_missing": "对话模型未配置",
+    "embed_model_missing": "向量模型未配置",
+}
 
 _PING_INTERVAL = 15.0  # 秒；15s 无任何 token 发一次保活注释行
 _HISTORY_ITEM_MAX_CHARS = 2000  # 单条历史防御性截断，防止超长历史撑爆 prompt
@@ -288,15 +318,6 @@ async def _get_reasoning_effort(db: AsyncSession) -> str:
     """
     raw = await _get_setting(db, "chat_reasoning_effort")
     return kb_llm.normalize_reasoning_effort(raw or KB.chat_reasoning_effort)
-
-
-async def _get_chat_model(db: AsyncSession) -> str:
-    """当前对话模型：kb_settings.chat_model（后台可改、即时生效）优先，空则回落 .env。
-
-    「未手动配置」= kb_settings 无该键或值为空 → 读 .env 的 KB_CHAT_MODEL。
-    """
-    raw = (await _get_setting(db, "chat_model") or "").strip()
-    return raw or KB.chat_model
 
 
 async def bump_index_version(db: AsyncSession) -> None:
@@ -857,17 +878,76 @@ async def _agent_stream(
 @router.get("/info")
 async def kb_info(db: AsyncSession = Depends(get_db)):
     """客服元信息。enabled=false 时前端不渲染悬浮球，/kb/chat 返回 503。"""
+    enabled, reason = await kb_enabled(db)
     return _envelope(
         {
-            "enabled": state.enabled,
+            "enabled": enabled,
+            "reason": reason,
+            "reasonHint": _KB_DISABLED_HINT.get(reason, "") if not enabled else "",
             "title": KB.title,
             "greeting": KB.greeting,
             # 首屏示例问题文案由主站环境变量（VITE_CHAT_WIDGET_FAQ）提供，此字段预留
             "faq": [],
-            # 当前生效模型（平台选用优先；未配置回落 .env 含 kb_settings 旧覆盖）
+            # 当前生效模型（平台选用；未选用为空串）
             "model": (await model_runtime.resolve_chat_config(db)).model,
         }
     )
+
+
+class KBEnabledUpsert(BaseModel):
+    enabled: bool = Field(..., description="是否启用智能客服")
+
+
+@router.get("/admin/enabled")
+async def get_kb_enabled(
+    db: AsyncSession = Depends(get_db),
+    _admin=Depends(require_admin),
+):
+    """读取智能客服启用状态（页面开关；DB 无值时回落 env 的 KB_ENABLED）。"""
+    row = (await db.execute(text("SELECT value FROM kb_settings WHERE key = :k"), {"k": _KB_ENABLED_KEY})).first()
+    page_on = (str(row[0]).strip() == "1") if row else bool(KB.enabled)
+    enabled, reason = await kb_enabled(db)
+    return _envelope({
+        "enabled": page_on,
+        "effective": enabled,
+        "reason": reason,
+        "reasonHint": _KB_DISABLED_HINT.get(reason, "") if not enabled else "",
+        "envEnabled": bool(KB.enabled),
+    })
+
+
+@router.put("/admin/enabled")
+async def set_kb_enabled(
+    req: KBEnabledUpsert,
+    db: AsyncSession = Depends(get_db),
+    _admin=Depends(require_admin),
+):
+    """切换智能客服页面开关（写 kb_settings，即时生效，服务端无需重启）。
+
+    开启时要求对话 / 向量模型都已选用；否则拒绝并提示，避免开了却不能对话。
+    """
+    if req.enabled:
+        chat_rt = await model_runtime.resolve_chat_config(db)
+        embed_rt = await model_runtime.resolve_embed_config(db)
+        missing = []
+        if not chat_rt.configured:
+            missing.append("对话模型")
+        if not embed_rt.configured:
+            missing.append("向量模型")
+        if missing:
+            raise HTTPException(
+                status_code=400,
+                detail=f"请先到「模型配置」建好并选用{'、'.join(missing)}，再启用智能客服",
+            )
+    await model_runtime.set_kb_setting(db, _KB_ENABLED_KEY, "1" if req.enabled else "0")
+    await db.commit()
+    enabled, reason = await kb_enabled(db)
+    return _envelope({
+        "enabled": req.enabled,
+        "effective": enabled,
+        "reason": reason,
+        "reasonHint": _KB_DISABLED_HINT.get(reason, "") if not enabled else "",
+    })
 
 
 @router.post("/chat")
@@ -878,8 +958,9 @@ async def chat(
     user: User = Depends(get_current_user),  # 仅登录用户可对话；401 属流前错误，走标准 HTTP
 ):
     """SSE 流式问答（全项目唯一不走包络的接口；未登录 401）。"""
-    if not state.enabled:
-        raise HTTPException(status_code=503, detail="智能客服暂未开放，请稍后再试")
+    enabled, reason = await kb_enabled(db)
+    if not enabled:
+        raise HTTPException(status_code=503, detail=_KB_DISABLED_HINT.get(reason, "智能客服暂未开放，请稍后再试"))
     message = (req.message or "").strip()
     if not message:
         raise HTTPException(status_code=400, detail="消息不能为空")
@@ -2864,13 +2945,12 @@ class _ChatConfigUpsert(BaseModel):
 
 def _chat_config_out(model: str, effort: str, model_configured: bool) -> dict:
     effort = kb_llm.normalize_reasoning_effort(effort)
+    # 2026-12-01：对话模型走平台选用，不再回退 .env。modelDefault 恒空（保留字段兼容旧前端）。
     return {
-        # 当前生效的对话模型 / 生效值来源 + .env 缺省（响应绝不下发 API Key）
         "model": model,
-        "modelDefault": KB.chat_model,
-        "modelConfigured": model_configured,  # False = 未手动配置，读取 .env
-        "baseUrl": KB.chat_base_url,
-        # 思考强度：当前生效值 & 缺省值（.env 兜底）
+        "modelDefault": "",
+        "modelConfigured": model_configured,  # True = 已选用平台模型
+        "baseUrl": "",
         "reasoningEffort": effort,
         "reasoningEffortDefault": kb_llm.normalize_reasoning_effort(KB.chat_reasoning_effort),
         "options": _REASONING_EFFORT_OPTIONS,
@@ -2882,11 +2962,10 @@ async def admin_get_chat_config(
     db: AsyncSession = Depends(get_db),
     _admin=Depends(require_admin),
 ):
-    """客服模型设置：当前对话模型 + 思考强度 + 可选项（模型/网关只读来源展示）。"""
-    model = await _get_chat_model(db)
+    """思考强度设置 + 当前平台选用模型（只读展示；模型配置在 /api/models/*）。"""
+    chat_rt = await model_runtime.resolve_chat_config(db)
     effort = await _get_reasoning_effort(db)
-    model_configured = bool((await _get_setting(db, "chat_model") or "").strip())
-    return _envelope(_chat_config_out(model, effort, model_configured))
+    return _envelope(_chat_config_out(chat_rt.model, effort, chat_rt.configured))
 
 
 @router.put("/admin/chat-config")
@@ -2895,11 +2974,10 @@ async def admin_update_chat_config(
     db: AsyncSession = Depends(get_db),
     _admin=Depends(require_admin),
 ):
-    """更新对话模型 / 思考强度。即时生效：每次对话实时读 kb_settings。
+    """更新思考强度（off/low/high/max，即时生效）。
 
-    - model 传空字符串 → 删除覆盖，回退 .env 的 KB_CHAT_MODEL；
-    - model 省略 → 保持原样；
-    - reasoningEffort 校验 off/low/high/max。
+    对话模型已迁到「AI设置 - 模型配置」+ 客服设置选用；body 里若带 model 仅忽略，
+    不再写 kb_settings.chat_model（客服链路不读它）。
     """
     raw_effort = (req.reasoning_effort or "").strip().lower()
     if raw_effort not in kb_llm.REASONING_EFFORT_VALUES:
@@ -2907,21 +2985,11 @@ async def admin_update_chat_config(
             status_code=400,
             detail="思考强度只能是 off / low / high / max 之一",
         )
-
-    if req.model is not None:
-        model_in = req.model.strip()
-        if model_in:
-            await _set_setting(db, "chat_model", model_in)
-        else:
-            # 显式清空 → 视为「未手动配置」，回退 .env
-            await _del_setting(db, "chat_model")
-
     await _set_setting(db, "chat_reasoning_effort", raw_effort)
     await db.commit()
 
-    model = await _get_chat_model(db)
-    model_configured = bool((await _get_setting(db, "chat_model") or "").strip())
-    return _envelope(_chat_config_out(model, raw_effort, model_configured))
+    chat_rt = await model_runtime.resolve_chat_config(db)
+    return _envelope(_chat_config_out(chat_rt.model, raw_effort, chat_rt.configured))
 
 
 @router.get("/admin/models")
@@ -3863,34 +3931,43 @@ async def _warm_index() -> None:
 
 
 async def startup_check() -> None:
-    """kb 启动三查：总开关 / API Key / 维度一致性，全部只记日志。"""
+    """kb 启动维护：env 总开关 + 索引/维度的启动期体检（只记日志）。
+
+    2026-12-01 起「是否对外服务」改由 `kb_enabled(db)` 每轮动态判定
+    （页面开关 + 平台模型选用），不再依赖 .env 的 API Key。这里只做启动期
+    的索引预热 / 脏维度体检 / 孤儿重建任务清理，开关与模型变化即时生效。
+    """
     if not KB.enabled:
-        logger.info("智能客服未启用（KB_ENABLED=0），/kb/* 不对外服务")
+        logger.info("智能客服服务端总开关关闭（KB_ENABLED=0），/kb/chat 不对外服务")
         return
-    if not KB.chat_api_key or not KB.embed_api_key:
-        logger.error(
-            "KB_CHAT_API_KEY / KB_EMBED_API_KEY 未配置，智能客服自动关闭："
-            "/kb/info 返回 enabled:false，/kb/chat 返回 503。宁可没有客服，也不要点了就报错的按钮"
-        )
-        return
-    state.enabled = True
+    state.enabled = True  # 兼容旧引用；实际对外以 kb_enabled(db) 动态判定为准
 
-    # 库内配置 + 全库实际切片维度一起查；缺模型名 / 脏维度一律不静默放行
     async with async_session_maker() as db:
+        # 对外启用状态只记日志（实际每轮由 kb_enabled(db) 动态判定，开关/模型即时生效）
+        enabled, reason = await kb_enabled(db)
+        if enabled:
+            chat_rt = await model_runtime.resolve_chat_config(db)
+            embed_rt = await model_runtime.resolve_embed_config(db)
+            logger.info(
+                "智能客服已启用（页面开关开 + 模型已选用）：chat=%s embed=%s(dim=%d) vector=%s fts=%s",
+                chat_rt.model, embed_rt.model, embed_rt.dimension,
+                KB.vector_enabled and kb_index.vector_available, fts_available,
+            )
+        else:
+            logger.info("智能客服当前未启用：%s（后台开启开关并选用模型后即时生效，无需重启）", reason)
+
+        # 库内配置 + 全库实际切片维度一起查；缺模型名 / 脏维度一律不静默放行
         problems = await kb_index.refresh_vector_available(db)
-    if problems:
-        # 拒绝启动向量检索，避免脏检索引擎静默返回垃圾结果：降级为仅 FTS + 引导话术
-        logger.error(
-            "知识库向量配置/实际维度不一致，已关闭向量检索（仅全文检索 + 引导话术），"
-            "内置全量重嵌后无需重启自动恢复：%s",
-            "；".join(problems),
-        )
-    if not fts_available:
-        logger.error("SQLite 不支持 FTS5，全文检索不可用（仅向量检索）")
+        if problems:
+            logger.error(
+                "知识库向量配置/实际维度不一致，已关闭向量检索（仅全文检索 + 引导话术），"
+                "内置全量重嵌后无需重启自动恢复：%s",
+                "；".join(problems),
+            )
+        if not fts_available:
+            logger.error("SQLite 不支持 FTS5，全文检索不可用（仅向量检索）")
 
-    # FLPR-22：进程崩溃 / 重启会留下 status='running' 的孤儿重建任务，启动时统一置失败，
-    # 避免前端永远轮询一个不会再推进的任务。未提交的新切片从未写入，旧索引保持原样。
-    async with async_session_maker() as db:
+        # FLPR-22：进程崩溃 / 重启会留下 status='running' 的孤儿重建任务，启动时统一置失败
         stale = (
             await db.execute(select(KBRebuildJob).where(KBRebuildJob.status == "running"))
         ).scalars().all()
@@ -3904,21 +3981,12 @@ async def startup_check() -> None:
             await db.commit()
             logger.warning("已清理 %d 个中断的全量重建任务", len(stale))
 
+        # Agent 模式下 MCP 配置变更即时生效（每轮实时读库）；记录版本号便于排查
+        if KB.agent_enabled and KB.mcp_enabled:
+            mcp_servers = (
+                await db.execute(select(func.count()).select_from(KBMcpServer).where(KBMcpServer.enabled == 1))
+            ).scalar_one()
+            if mcp_servers:
+                logger.info("MCP 扩展已启用：%d 个启用中的 MCP Server", mcp_servers)
+
     asyncio.create_task(_warm_index())
-    # Agent 模式下 MCP 配置变更即时生效（每轮实时读库）；记录版本号便于排查
-    if KB.agent_enabled and KB.mcp_enabled:
-        mcp_servers = (
-            await db.execute(select(func.count()).select_from(KBMcpServer).where(KBMcpServer.enabled == 1))
-        ).scalar_one()
-        if mcp_servers:
-            logger.info("MCP 扩展已启用：%d 个启用中的 MCP Server", mcp_servers)
-    logger.info(
-        "智能客服已启用：chat=%s embed=%s(dim=%d) vector=%s fts=%s top_k=%d min_score=%.2f",
-        KB.chat_model,
-        KB.embed_model,
-        KB.embed_dim,
-        KB.vector_enabled and kb_index.vector_available,
-        fts_available,
-        KB.top_k,
-        KB.min_score,
-    )

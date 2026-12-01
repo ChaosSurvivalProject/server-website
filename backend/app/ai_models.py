@@ -502,6 +502,9 @@ async def _selection_out(db: AsyncSession) -> dict:
         "dimension": KB.embed_dim,
         "baseUrl": KB.embed_base_url,
     }
+    # 2026-12-01：客服不再回退 .env，前端按这两个标记显示「模型未配置」警告横幅
+    result["chatConfigured"] = result.get("chatModelConfigId") is not None
+    result["embedConfigured"] = result.get("embedModelConfigId") is not None
     pending = await model_runtime.get_kb_setting(db, "embed_pending_rebuild")
     result["embedPendingRebuild"] = (pending or "").strip() == "1"
     return result

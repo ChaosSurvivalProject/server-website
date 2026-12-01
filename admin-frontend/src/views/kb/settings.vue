@@ -14,12 +14,15 @@ import {
   precheckKBEmbed,
   startKBRebuild,
   getKBRebuildProgress,
-  rollbackKBRebuild
+  rollbackKBRebuild,
+  getKBEnabled,
+  setKBEnabled
 } from "@/api/kb";
 import type {
   KBStats,
   KBEmbedPrecheck,
-  KBRebuildProgress
+  KBRebuildProgress,
+  KBEnabledState
 } from "@/api/kb";
 import type {
   ModelProvider,
@@ -35,6 +38,39 @@ import type {
 const isNarrow = ref(false);
 const mqNarrow = window.matchMedia("(max-width: 768px)");
 const onNarrow = (e: MediaQueryListEvent | MediaQueryList) => (isNarrow.value = e.matches);
+
+// ── 启用开关（页面开关，即时生效；开 / 关均写 kb_settings） ──────
+const kbEnabled = ref<KBEnabledState | null>(null);
+const switchValue = ref(false);
+const togglingEnabled = ref(false);
+const fetchKBEnabled = async () => {
+  try {
+    kbEnabled.value = await getKBEnabled();
+    switchValue.value = kbEnabled.value.enabled;
+  } catch (e: any) {
+    ElMessage.error(e.message || "获取客服启用状态失败");
+  }
+};
+/** 开关变更：后端会校验模型是否已选用；关闭无需校验。成功后以返回值刷新状态。 */
+const onToggleEnabled = async (val: boolean) => {
+  if (togglingEnabled.value) return;
+  togglingEnabled.value = true;
+  try {
+    const res = await setKBEnabled(val);
+    kbEnabled.value = res;
+    switchValue.value = res.enabled;
+    ElMessage.success(val ? "智能客服已启用" : "智能客服已关闭");
+    await fetchSelection(); // 刷新选用状态（警告横幅跟随）
+  } catch (e: any) {
+    switchValue.value = kbEnabled.value?.enabled ?? false; // 回滚到服务端真实状态
+    ElMessage.error(e.message || "切换启用状态失败");
+  } finally {
+    togglingEnabled.value = false;
+  }
+};
+/** 未选中模型标记（供警告横幅用）；null = 尚未加载 */
+const chatMissing = computed(() => selection.value !== null && !selection.value.chatConfigured);
+const embedMissing = computed(() => selection.value !== null && !selection.value.embedConfigured);
 
 // ── 列表 / 加载状态（providers / configs 只读） ────────────────
 const providers = ref<ModelProvider[]>([]);
@@ -97,7 +133,7 @@ const chatSelectionId = ref<number | null>(null);
 const embedSelectionId = ref<number | null>(null);
 const savingSelection = ref(false);
 
-/** el-select 清空会给出 undefined / ''：统一转成 null = 清除、回退 .env */
+/** el-select 清空会给出 undefined / ''：统一转成 null = 清除选用 */
 const normalizeId = (value: unknown): number | null => {
   if (value === null || value === undefined || value === "") return null;
   const n = Number(value);
@@ -386,6 +422,7 @@ watch(activeTab, tab => {
 onMounted(() => {
   onNarrow(mqNarrow);
   mqNarrow.addEventListener("change", onNarrow);
+  fetchKBEnabled();
   fetchAll().then(() => {
     embedCandidateId.value = selection.value?.embedModelConfigId ?? null;
     if (route.query.tab === "embed") {
@@ -409,7 +446,49 @@ onUnmounted(() => {
       title="客服设置 · 智能客服模型选用"
       class="page-alert"
     >
-      配置智能客服用哪个模型：对话模型用于聊天，嵌入模型用于知识库检索。清空下拉框即回退 `.env` 默认配置，保存后即时生效。
+      配置智能客服用哪个模型：对话模型用于聊天，嵌入模型用于知识库检索。模型需在「AI设置 - 模型配置」中先建好，保存后即时生效。
+    </el-alert>
+
+    <!-- 启用开关：页面开关，即时生效（服务端无需重启） -->
+    <section class="enable-section" v-loading="togglingEnabled">
+      <div class="enable-row">
+        <div class="enable-meta">
+          <h3>启用智能客服</h3>
+          <span class="enable-desc">
+            关闭后网站不显示客服入口、对话接口返回未开放；开启要求对话 / 向量模型都已选用。
+            <template v-if="kbEnabled && !kbEnabled.envEnabled">服务端总开关 KB_ENABLED=0，需先在服务端开启。</template>
+          </span>
+        </div>
+        <el-switch
+          v-model="switchValue"
+          :loading="togglingEnabled"
+          :disabled="(kbEnabled && !kbEnabled.envEnabled) || togglingEnabled"
+          @change="onToggleEnabled"
+        />
+      </div>
+      <div v-if="kbEnabled && !kbEnabled.effective && kbEnabled.reasonHint" class="enable-status-off">
+        当前实际状态：未生效（{{ kbEnabled.reasonHint }}）
+      </div>
+    </section>
+
+    <!-- 未配置模型警告 -->
+    <el-alert
+      v-if="chatMissing || embedMissing"
+      type="warning"
+      :closable="false"
+      show-icon
+      title="模型未配置，智能客服不可用"
+      class="page-alert"
+    >
+      <template v-if="chatMissing && embedMissing">
+        对话模型与向量模型均未选用。请到「AI设置 - 模型配置」建好提供商与模型后，回到本页两个 tab 分别选用。
+      </template>
+      <template v-else-if="chatMissing">
+        对话模型未选用。请到「AI设置 - 模型配置」建好对话模型，回到本页「对话模型」tab 选用。
+      </template>
+      <template v-else>
+        向量模型未选用。请到「AI设置 - 模型配置」建好向量模型，回到本页「嵌入模型」tab 选用。
+      </template>
     </el-alert>
 
     <div class="toolbar">
@@ -431,7 +510,7 @@ onUnmounted(() => {
               <el-select
                 v-model="chatSelectionId"
                 clearable
-                placeholder="未配置（回退 .env）"
+                placeholder="未选用（请先到模型配置建好模型）"
                 class="selection-select"
               >
                 <el-option
@@ -442,17 +521,14 @@ onUnmounted(() => {
                 />
               </el-select>
               <div class="form-hint">
-                .env 默认：{{ selection?.chatDefault.model || '—' }} · {{ selection?.chatDefault.baseUrl || '—' }}
-              </div>
-              <div class="form-hint">
-                当前来源：{{ selection?.chatModelConfig ? configOptionLabel(selection.chatModelConfig) : '读取 .env' }}
+                当前生效：{{ selection?.chatModelConfig ? configOptionLabel(selection.chatModelConfig) : '未选用 · 智能客服不可用' }}
               </div>
             </el-form-item>
             <el-form-item>
               <el-button type="primary" :loading="savingSelection" @click="saveChatSelection">
                 保存对话模型
               </el-button>
-              <span class="form-hint inline">清空下拉框即清除覆盖、回退 .env 默认</span>
+              <span class="form-hint inline">清空下拉框即清除选用</span>
             </el-form-item>
           </el-form>
         </section>
@@ -483,7 +559,7 @@ onUnmounted(() => {
               <el-select
                 v-model="embedSelectionId"
                 clearable
-                placeholder="未配置（回退 .env）"
+                placeholder="未选用（请先到模型配置建好模型）"
                 class="selection-select"
               >
                 <el-option
@@ -494,18 +570,14 @@ onUnmounted(() => {
                 />
               </el-select>
               <div class="form-hint">
-                .env 默认：{{ selection?.embedDefault.model || '—' }} · 维度 {{ selection?.embedDefault.dimension ?? '—' }} ·
-                {{ selection?.embedDefault.baseUrl || '—' }}
-              </div>
-              <div class="form-hint">
-                当前来源：{{ selection?.embedModelConfig ? configOptionLabel(selection.embedModelConfig) : '读取 .env' }}
+                当前生效：{{ selection?.embedModelConfig ? configOptionLabel(selection.embedModelConfig) : '未选用 · 向量检索不可用' }}
               </div>
             </el-form-item>
             <el-form-item>
               <el-button type="primary" :loading="savingSelection" @click="saveEmbedSelection">
                 保存向量模型
               </el-button>
-              <span class="form-hint inline">清空下拉框即清除覆盖、回退 .env 默认</span>
+              <span class="form-hint inline">清空下拉框即清除选用</span>
             </el-form-item>
           </el-form>
         </section>
@@ -526,7 +598,7 @@ onUnmounted(() => {
               <el-select
                 v-model="embedCandidateId"
                 clearable
-                placeholder="未配置（回退 .env）"
+                placeholder="未选用（预检用，请先到模型配置建好模型）"
                 class="selection-select"
               >
                 <el-option
@@ -712,6 +784,38 @@ onUnmounted(() => {
 }
 .page-alert {
   margin-bottom: 16px;
+}
+.enable-section {
+  margin-bottom: 16px;
+  padding: 14px 16px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 6px;
+  background: var(--el-fill-color-blank);
+}
+.enable-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.enable-meta h3 {
+  margin: 0 0 4px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--el-text-color-primary);
+}
+.enable-desc {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--el-text-color-secondary);
+}
+.enable-status-off {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--el-border-color-lighter);
+  font-size: 12px;
+  color: var(--el-color-danger);
 }
 .toolbar {
   display: flex;
