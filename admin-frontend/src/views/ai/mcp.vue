@@ -24,7 +24,7 @@ import type {
 // - 凭据红线：authToken/env/headers 只写不读（列表 hasToken 等布尔），编辑留空=保留原值
 // - 工具白名单默认全关（PRD §2.2）：Server 启用 + 工具勾选双重条件才进 LLM
 // - 连接测试不落库；工具"重新发现"会同步快照行
-// - 内置检索工具配置与调用审计在「智能体工具」页（tools.vue）
+// - 内置检索工具配置与调用审计在「Agent工具」页（tools.vue）
 
 const activeTab = ref("servers");
 

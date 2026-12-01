@@ -10,7 +10,7 @@ import {
 } from "@/api/kb";
 import type { KBToolConfig, KBToolLogItem } from "@/api/kb";
 
-// 智能体工具（智能客服 P1）：内置知识库检索工具配置（PRD §2.3）+ 调用审计日志（PRD §5）
+// Agent工具（智能客服 P1）：内置知识库检索工具配置（PRD §2.3）+ 调用审计日志（PRD §5）
 // - 内置工具是系统级常驻（不受 MCP 启停影响），配置即时生效
 // - 审计含内置检索与 MCP 工具的全部调用：prompt / 实参 / 结果摘要 / 耗时 / 状态
 // - MCP Server 管理与工具白名单在「MCP配置」页（mcp.vue）

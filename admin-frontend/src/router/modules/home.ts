@@ -233,28 +233,19 @@ export default [
           showParent: true
         }
       },
+      // 以下两页已迁到「AI设置」模块；保留重定向避免历史书签 / 已打开的页签落到空白页（不出现在菜单里）
       {
         path: "/kb/mcp",
-        name: "KB MCP",
-        component: () => import("@/views/kb/mcp.vue"),
-        meta: {
-          title: "MCP配置",
-          icon: "ep/connection",
-          showLink: true,
-          showParent: true
-        }
+        redirect: "/ai/mcp",
+        meta: { showLink: false }
       },
       {
         path: "/kb/tools",
-        name: "KB Tools",
-        component: () => import("@/views/kb/tools.vue"),
-        meta: {
-          title: "智能体工具",
-          icon: "ep/set-up",
-          showLink: true,
-          showParent: true
-        }
+        redirect: "/ai/tools",
+        meta: { showLink: false }
       },
+      // 客服设置保留在智能客服模块：对话模型 / 嵌入模型选用；原 /kb/settings 页内迁出的
+      // 模型提供商 + 模型定义已移到「AI设置 - 模型配置」，旧书签用 ?tab=embed 仍可直达嵌入 tab。
       {
         path: "/kb/settings",
         name: "KB Settings",
@@ -268,6 +259,50 @@ export default [
       }
     ]
   },
+  // ── AI 设置（模型配置 / MCP配置 / Agent工具） ──
+  {
+    path: "/ai",
+    name: "AIGroup",
+    redirect: "/ai/models",
+    meta: {
+      title: "AI设置",
+      icon: "ep/magic-stick",
+      rank: 6,
+      showLink: true
+    },
+    children: [
+      {
+        path: "/ai/models",
+        name: "AIModels",
+        component: () => import("@/views/ai/models.vue"),
+        meta: {
+          title: "模型配置",
+          icon: "ep/cpu",
+          showLink: true
+        }
+      },
+      {
+        path: "/ai/mcp",
+        name: "AIMcp",
+        component: () => import("@/views/ai/mcp.vue"),
+        meta: {
+          title: "MCP配置",
+          icon: "ep/connection",
+          showLink: true
+        }
+      },
+      {
+        path: "/ai/tools",
+        name: "AITools",
+        component: () => import("@/views/ai/tools.vue"),
+        meta: {
+          title: "Agent工具",
+          icon: "ep/set-up",
+          showLink: true
+        }
+      }
+    ]
+  },
   // ── 系统管理 ──
   {
     path: "/system",
@@ -276,7 +311,7 @@ export default [
     meta: {
       title: "系统管理",
       icon: "ep/setting",
-      rank: 6,
+      rank: 7,
       showLink: true
     },
     children: [
