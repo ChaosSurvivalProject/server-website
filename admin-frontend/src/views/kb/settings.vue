@@ -311,7 +311,13 @@ const fetchProgress = async () => {
     });
     progress.value = res;
     if (res.hasJob && res.jobId) currentJobId.value = res.jobId;
-    if (res.status !== "running") {
+    if (res.status === "running") {
+      // 刷新页面 / 切换 tab 后若后端仍有重建任务在跑，自动恢复轮询（幂等：已有定时器则不重复启动）
+      if (!pollTimer) {
+        pollTimer = setInterval(fetchProgress, 2000);
+      }
+      rebuildPhase.value = "rebuilding";
+    } else {
       stopPolling();
       rebuildPhase.value = res.status === "succeeded" || res.status === "failed" ? "done" : "idle";
       await Promise.all([fetchStats(), fetchSelection()]);
@@ -324,8 +330,8 @@ const fetchProgress = async () => {
 const startPolling = (jobId?: string) => {
   stopPolling();
   if (jobId) currentJobId.value = jobId;
+  // fetchProgress 在发现 status=running 时会幂等启动定时器
   fetchProgress();
-  pollTimer = setInterval(fetchProgress, 2000);
 };
 
 /** 预检（不落库）→ 二次确认 → 备份 → 异步重建 → 进度/结果 */
@@ -434,9 +440,10 @@ onMounted(() => {
   mqNarrow.addEventListener("change", onNarrow);
   fetchKBEnabled();
   fetchAll().then(() => {
+    // 无条件拉一次进度：刷新页面后即使默认在 chat tab，也能恢复进行中的重建轮询
+    fetchProgress();
     if (route.query.tab === "embed") {
       fetchStats();
-      fetchProgress();
     }
   });
 });
