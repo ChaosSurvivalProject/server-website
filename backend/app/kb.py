@@ -947,6 +947,9 @@ async def set_kb_enabled(
         "effective": enabled,
         "reason": reason,
         "reasonHint": _KB_DISABLED_HINT.get(reason, "") if not enabled else "",
+        # 与 GET /admin/enabled 返回结构一致：前端切换后直接以本响应刷新状态，
+        # 缺此字段会让开关的 envEnabled 变 undefined 并误判为「服务端总开关关闭」而置灰。
+        "envEnabled": bool(KB.enabled),
     })
 
 

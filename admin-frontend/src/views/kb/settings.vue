@@ -57,9 +57,9 @@ const onToggleEnabled = async (val: boolean) => {
   togglingEnabled.value = true;
   try {
     const res = await setKBEnabled(val);
-    kbEnabled.value = res;
     switchValue.value = res.enabled;
     ElMessage.success(val ? "智能客服已启用" : "智能客服已关闭");
+    await fetchKBEnabled(); // 用 GET 重新拉取完整状态（PUT 响应可能缺 envEnabled 等字段）
     await fetchSelection(); // 刷新选用状态（警告横幅跟随）
   } catch (e: any) {
     switchValue.value = kbEnabled.value?.enabled ?? false; // 回滚到服务端真实状态
