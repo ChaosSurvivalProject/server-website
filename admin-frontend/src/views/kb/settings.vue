@@ -255,6 +255,34 @@ const statusLabel = (status: string) =>
 const statusTagType = (status: string) =>
   status === "succeeded" ? "success" : status === "failed" ? "danger" : status === "running" ? "warning" : "info";
 
+// ── 统一进度表格：文档状态标签 + 排序 ──────────────────────────
+/** 文档状态 → 中文标签 */
+const docStatusLabel = (status: string) =>
+  ({ running: "正在重建", queued: "排队中", succeeded: "已完成", failed: "失败" }[status] || status);
+
+/** 文档状态 → 标签颜色（重建中=主蓝、排队中=灰、已完成=绿、失败=红） */
+const docStatusTagType = (status: string) =>
+  status === "running"
+    ? "primary"
+    : status === "queued"
+      ? "info"
+      : status === "succeeded"
+        ? "success"
+        : status === "failed"
+          ? "danger"
+          : "info";
+
+/** 排序权重：正在重建 → 排队中 → 已完成 → 失败；同级按文档 ID */
+const DOC_STATUS_ORDER: Record<string, number> = { running: 0, queued: 1, succeeded: 2, failed: 3 };
+const sortedDocs = computed(() => {
+  const docs = progress.value?.docs || [];
+  return [...docs].sort(
+    (a, b) =>
+      (DOC_STATUS_ORDER[a.status] ?? 9) - (DOC_STATUS_ORDER[b.status] ?? 9) ||
+      (a.documentId ?? 0) - (b.documentId ?? 0)
+  );
+});
+
 const runPrecheck = async () => {
   prechecking.value = true;
   precheckResult.value = null;
@@ -707,38 +735,37 @@ onUnmounted(() => {
             当前：{{ progress.currentDoc?.title || '—' }}
           </div>
 
-          <div class="rebuild-list-head">正在重建（{{ progress.running.total }}）</div>
-          <div class="table-wrap">
-            <el-table :data="progress.running.items" border size="small" v-loading="progress.status === 'running'">
+          <!-- 统一进度表格：全部文档，按 正在重建 → 排队中 → 已完成 → 失败 排序，状态用彩色标签 -->
+          <div class="table-wrap rebuild-table-wrap">
+            <el-table
+              :data="sortedDocs"
+              border
+              size="small"
+              max-height="460"
+              v-loading="progress.status === 'running'"
+              :row-class-name="({ row }) => `rebuild-row-${row.status}`"
+            >
               <el-table-column prop="documentId" label="ID" width="80" />
-              <el-table-column prop="title" label="文档" min-width="220" show-overflow-tooltip />
-              <el-table-column prop="chunkCount" label="切片数" width="90" />
-              <el-table-column prop="errorMessage" label="错误" min-width="180" show-overflow-tooltip />
+              <el-table-column prop="title" label="文档" min-width="240" show-overflow-tooltip />
+              <el-table-column label="状态" width="110" align="center">
+                <template #default="{ row }">
+                  <el-tag :type="docStatusTagType(row.status)" size="small" effect="light">
+                    {{ docStatusLabel(row.status) }}
+                  </el-tag>
+                </template>
+              </el-table-column>
+              <el-table-column prop="chunkCount" label="切片数" width="90" align="right" />
+              <el-table-column label="错误" min-width="220" show-overflow-tooltip>
+                <template #default="{ row }">
+                  <span :class="{ 'error-text': row.status === 'failed' }">{{ row.errorMessage || '—' }}</span>
+                </template>
+              </el-table-column>
             </el-table>
           </div>
-          <el-pagination
-            v-model:current-page="runningPage"
-            :page-size="10"
-            :total="progress.running.total"
-            layout="total, prev, pager, next"
-            @current-change="fetchProgress"
-          />
-
-          <div class="rebuild-list-head">排队中（{{ progress.queued.total }}）</div>
-          <div class="table-wrap">
-            <el-table :data="progress.queued.items" border size="small">
-              <el-table-column prop="documentId" label="ID" width="80" />
-              <el-table-column prop="title" label="文档" min-width="220" show-overflow-tooltip />
-              <el-table-column prop="chunkCount" label="切片数" width="90" />
-            </el-table>
+          <div class="form-hint rebuild-table-hint">
+            共 {{ sortedDocs.length }} 篇 · 正在重建 {{ progress.running.total }} · 排队中 {{ progress.queued.total }} ·
+            已完成 {{ progress.rebuiltDocs }} · 失败 {{ progress.failedDocs }}
           </div>
-          <el-pagination
-            v-model:current-page="queuedPage"
-            :page-size="10"
-            :total="progress.queued.total"
-            layout="total, prev, pager, next"
-            @current-change="fetchProgress"
-          />
 
           <el-alert
             v-if="progress.status === 'succeeded' || progress.status === 'failed'"
@@ -752,11 +779,6 @@ onUnmounted(() => {
               <div>
                 成功 {{ progress.result?.succeeded ?? 0 }} 篇 · 失败 {{ progress.result?.failed ?? 0 }} 篇 ·
                 耗时 {{ progress.result?.durationMs ?? 0 }} ms
-              </div>
-              <div v-if="progress.result?.failures?.length">
-                <div v-for="f in progress.result.failures" :key="f.documentId" class="failure-row">
-                  {{ f.title }}：{{ f.error }}
-                </div>
               </div>
               <div v-if="progress.errorMessage">{{ progress.errorMessage }}</div>
               <div v-if="progress.status === 'succeeded'">向量检索已恢复，服务端无需重启。</div>
@@ -884,21 +906,21 @@ onUnmounted(() => {
 .clickable-alert {
   cursor: pointer;
 }
-.rebuild-list-head {
-  margin: 16px 0 8px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--el-text-color-primary);
+/* 统一重建进度表格 */
+.rebuild-table-wrap {
+  margin-top: 6px;
 }
-.failure-row {
-  font-size: 12px;
-  line-height: 1.6;
-  color: var(--el-text-color-regular);
-  word-break: break-all;
-}
-.el-pagination {
+.rebuild-table-hint {
   margin-top: 8px;
-  flex-wrap: wrap;
+}
+.error-text {
+  color: var(--el-color-danger);
+}
+:deep(.rebuild-row-running) {
+  --el-table-tr-bg-color: var(--el-color-primary-light-9);
+}
+:deep(.rebuild-row-failed) {
+  --el-table-tr-bg-color: var(--el-color-danger-light-9);
 }
 @media (max-width: 768px) {
   .toolbar,

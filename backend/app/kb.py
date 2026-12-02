@@ -2126,6 +2126,7 @@ async def admin_embed_rebuild_progress(
                 "hasJob": False,
                 "status": "idle",
                 "percent": 0,
+                "docs": [],
                 "running": {"items": [], "total": 0, "page": running_page, "pageSize": page_size},
                 "queued": {"items": [], "total": 0, "page": queued_page, "pageSize": page_size},
             }
@@ -2136,9 +2137,21 @@ async def admin_embed_rebuild_progress(
     queued = [item for item in docs if item.get("status") == "queued"]
     total = int(job.total_docs or len(docs))
     percent = min(100, int(round((int(job.rebuilt_docs or 0) * 100) / total))) if total else 0
+    # 2026-12-02：统一进度表格用——下发全部文档（含状态），前端按状态排序 + 彩色标签展示。
+    all_docs = [
+        {
+            "documentId": item.get("documentId", 0),
+            "title": item.get("title", ""),
+            "status": item.get("status", "queued"),
+            "errorMessage": item.get("errorMessage", ""),
+            "chunkCount": item.get("chunkCount", 0),
+        }
+        for item in docs
+    ]
     return _envelope(
         {
             "hasJob": True,
+            "docs": all_docs,
             "jobId": job.id,
             "status": job.status,
             "phase": job.phase,

@@ -603,6 +603,14 @@ export type KBRebuildProgress = {
   failedDocs: number;
   percent: number;
   currentDoc?: { documentId: number; title: string } | null;
+  /** 全部文档（含状态），统一进度表格用；按 status 排序后展示 */
+  docs?: Array<{
+    documentId: number;
+    title: string;
+    status: "queued" | "running" | "succeeded" | "failed";
+    errorMessage: string;
+    chunkCount: number;
+  }>;
   running: KBRebuildDocPage;
   queued: KBRebuildDocPage;
   result?: {
