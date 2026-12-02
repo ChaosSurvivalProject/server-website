@@ -193,23 +193,9 @@ const fetchStats = async () => {
   }
 };
 
-// 候选配置：优先选用已配置的 embed 模型；内联字段只用于未落库预检
-const embedCandidateId = ref<number | null>(null);
-const embedCandidateModel = ref("");
-const embedCandidateBaseUrl = ref("");
-const embedCandidateApiKey = ref("");
-const embedCandidateDimension = ref(1024);
-
-watch(embedCandidateId, id => {
-  const cfg = embedConfigs.value.find(c => c.id === id);
-  if (!cfg) return;
-  embedCandidateModel.value = cfg.model;
-  embedCandidateDimension.value =
-    "dimension" in cfg.param ? Number((cfg.param as { dimension: number }).dimension) : 1024;
-  embedCandidateBaseUrl.value =
-    providers.value.find(p => p.id === cfg.providerId)?.baseUrl || "";
-  embedCandidateApiKey.value = ""; // 明文永不下发：留空 = 用已保存密钥
-});
+// 2026-12-02：嵌入模型一律用「向量模型选用」里已选的模型做预检 / 重建，
+// 不再单独填候选配置（模型 ID / Base URL / 维度 / 临时 Key）——那几个字段与已选用模型重复，
+// 且重建后端本来就用 resolve_embed_config()（当前选用），内联字段只是历史兼容。
 
 const precheckResult = ref<KBEmbedPrecheck | null>(null);
 const prechecking = ref(false);
@@ -217,12 +203,16 @@ const rebuildRemark = ref("");
 const rebuildStarting = ref(false);
 const rebuildPhase = ref<"idle" | "precheck" | "confirm" | "rebuilding" | "done">("idle");
 
-const candidatePayload = () => ({
-  configId: embedCandidateId.value || undefined,
-  model: embedCandidateModel.value.trim(),
-  baseUrl: embedCandidateBaseUrl.value.trim(),
-  apiKey: embedCandidateApiKey.value.trim() || undefined,
-  dimension: embedCandidateDimension.value
+/** 预检载荷：只用当前已选用的 embed 模型定义（configId）；-filled 的内联字段已废弃 */
+const candidatePayload = () => ({ configId: normalizeId(embedSelectionId.value) || undefined });
+
+/** 当前选用的嵌入模型（用于展示与差异比对） */
+const selectedEmbedConfig = computed(() =>
+  embedConfigs.value.find(c => c.id === embedSelectionId.value) || null
+);
+const selectedEmbedDimension = computed(() => {
+  const cfg = selectedEmbedConfig.value;
+  return cfg && "dimension" in cfg.param ? Number((cfg.param as { dimension: number }).dimension) : 0;
 });
 
 const diffRows = computed(() => [
@@ -237,9 +227,9 @@ const diffRows = computed(() => [
     dimension: kbStats.value?.effectiveEmbedDim ?? "—"
   },
   {
-    label: "候选配置",
-    model: embedCandidateModel.value || "—",
-    dimension: embedCandidateDimension.value || "—"
+    label: "选用配置",
+    model: selectedEmbedConfig.value?.model || "—",
+    dimension: selectedEmbedDimension.value || "—"
   }
 ]);
 
@@ -382,8 +372,9 @@ const saveAndRebuild = async () => {
   rebuildStarting.value = true;
   rebuildPhase.value = "confirm";
   try {
+    // 预检用的就是当前下拉里选用的模型；若用户改了下拉未保存，这里先落库选用再重建
     const currentId = selection.value?.embedModelConfigId ?? null;
-    const wanted = embedCandidateId.value || null;
+    const wanted = normalizeId(embedSelectionId.value);
     if (currentId !== wanted) {
       selection.value = await updateModelSelections({
         chatModelConfigId: selection.value?.chatModelConfigId ?? null,
@@ -431,15 +422,6 @@ const openRebuildGuide = () => {
 
 watch(activeTab, tab => {
   if (tab === "embed") {
-    if (!embedCandidateId.value && selection.value?.embedModelConfigId) {
-      embedCandidateId.value = selection.value.embedModelConfigId;
-    }
-    if (!embedCandidateModel.value) {
-      embedCandidateModel.value = kbStats.value?.effectiveEmbedModel || "";
-      embedCandidateBaseUrl.value =
-        providers.value.find(p => p.type === "embed")?.baseUrl || "";
-      embedCandidateDimension.value = kbStats.value?.effectiveEmbedDim || 1024;
-    }
     fetchStats();
     fetchProgress();
   } else {
@@ -452,7 +434,6 @@ onMounted(() => {
   mqNarrow.addEventListener("change", onNarrow);
   fetchKBEnabled();
   fetchAll().then(() => {
-    embedCandidateId.value = selection.value?.embedModelConfigId ?? null;
     if (route.query.tab === "embed") {
       fetchStats();
       fetchProgress();
@@ -610,63 +591,27 @@ onUnmounted(() => {
           </el-form>
         </section>
 
-        <section class="model-section" v-loading="statsLoading">
+        <section class="model-section rebuild-card">
           <div class="section-head">
-            <h3>候选嵌入配置</h3>
+            <h3>全量重建</h3>
             <span class="head-count">预检不落库 · 仅测试连通性与真实维度</span>
           </div>
-          <div class="form-hint candidate-hint">
-            如需新增向量提供商 / 模型，请前往「AI设置 - 模型配置」页面维护。
+          <div v-if="!selectedEmbedConfig" class="form-hint candidate-hint">
+            尚未选用向量模型：请先在上方「向量模型选用」选好模型并保存，再到「AI设置 - 模型配置」维护模型资源。
           </div>
-          <el-form
-            :label-position="isNarrow ? 'top' : 'right'"
-            :label-width="isNarrow ? 'auto' : '130px'"
-          >
-            <el-form-item label="向量模型">
-              <el-select
-                v-model="embedCandidateId"
-                clearable
-                placeholder="未选用（预检用，请先到模型配置建好模型）"
-                class="selection-select"
-              >
-                <el-option
-                  v-for="c in embedConfigs"
-                  :key="c.id"
-                  :label="configOptionLabel(c)"
-                  :value="c.id"
-                />
-              </el-select>
-              <div class="form-hint">选择已配置的向量模型，Base URL / 维度自动带出；API Key 只写不读</div>
-            </el-form-item>
-            <el-form-item label="模型 ID">
-              <el-input v-model="embedCandidateModel" placeholder="如 BAAI/bge-m3" />
-            </el-form-item>
-            <el-form-item label="Base URL">
-              <el-input v-model="embedCandidateBaseUrl" placeholder="https://api.example.com/v1" />
-            </el-form-item>
-            <el-form-item label="向量维度">
-              <el-input-number
-                v-model="embedCandidateDimension"
-                :min="1"
-                :step="128"
-                controls-position="right"
-                class="full-width"
-              />
-            </el-form-item>
-            <el-form-item label="临时 API Key">
+          <template v-else>
+            <el-descriptions :column="isNarrow ? 1 : 2" border size="small" class="rebuild-current">
+              <el-descriptions-item label="选用模型">{{ selectedEmbedConfig.displayName }}（{{ selectedEmbedConfig.model }}）</el-descriptions-item>
+              <el-descriptions-item label="向量维度">{{ selectedEmbedDimension || '—' }}</el-descriptions-item>
+            </el-descriptions>
+            <div class="rebuild-actions">
               <el-input
-                v-model="embedCandidateApiKey"
-                type="password"
-                show-password
-                placeholder="仅用于本次预检，不落库；留空 = 使用已保存密钥"
+                v-model="rebuildRemark"
+                placeholder="重建备注（可选，记录本次重建原因）"
+                class="rebuild-remark"
               />
-            </el-form-item>
-            <el-form-item label="重建备注">
-              <el-input v-model="rebuildRemark" placeholder="可选，记录本次重建原因" />
-            </el-form-item>
-            <el-form-item>
               <el-button :loading="prechecking" :icon="Connection" @click="runPrecheck">
-                测试连接并验证真实维度
+                预检维度
               </el-button>
               <el-button
                 type="primary"
@@ -674,10 +619,10 @@ onUnmounted(() => {
                 :disabled="prechecking"
                 @click="saveAndRebuild"
               >
-                保存选用并全量重建
+                全量重建
               </el-button>
-            </el-form-item>
-          </el-form>
+            </div>
+          </template>
         </section>
 
         <section class="model-section">
@@ -690,7 +635,7 @@ onUnmounted(() => {
             </el-table>
           </div>
           <div class="form-hint">
-            库内记录来自最后一次重建；当前生效取平台选用（空则 .env）。模型名或维度任一不一致都不会标绿。
+            库内记录来自最后一次重建；当前生效取平台选用。模型名或维度任一不一致都不会标绿。
           </div>
         </section>
 
@@ -703,7 +648,7 @@ onUnmounted(() => {
           class="rebuild-alert"
         >
           <template #default>
-            <div>候选模型 {{ precheckResult.model }} · {{ precheckResult.baseUrl }}</div>
+            <div>选用模型 {{ precheckResult.model }} · {{ precheckResult.baseUrl }}</div>
             <div>
               配置维度 {{ precheckResult.configuredDimension }} · 真实维度 {{ precheckResult.actualDimension }} ·
               耗时 {{ precheckResult.latencyMs }} ms
@@ -893,6 +838,19 @@ onUnmounted(() => {
   padding: 8px 12px;
   background: var(--el-fill-color-light);
   border-radius: 4px;
+}
+.rebuild-current {
+  margin-bottom: 12px;
+}
+.rebuild-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.rebuild-remark {
+  flex: 1 1 240px;
+  max-width: 420px;
 }
 .selection-select,
 .full-width {
