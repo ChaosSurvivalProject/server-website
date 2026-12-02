@@ -742,7 +742,6 @@ onUnmounted(() => {
               border
               size="small"
               max-height="460"
-              v-loading="progress.status === 'running'"
               :row-class-name="({ row }) => `rebuild-row-${row.status}`"
             >
               <el-table-column prop="documentId" label="ID" width="80" />
