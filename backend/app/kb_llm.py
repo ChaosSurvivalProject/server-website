@@ -151,6 +151,7 @@ def _get_model(effort: str = "", model: str = "", runtime=None) -> ChatOpenAI:
             model=_resolve_model(rt.model),
             api_key=rt.api_key or "not-needed",
             base_url=rt.base_url,
+            default_headers=dict(_model_runtime.CLIENT_ID_HEADERS),
             streaming=True,
             max_retries=1,
             timeout=TIMEOUT,

@@ -33,6 +33,15 @@ logger = logging.getLogger("uvicorn.error")
 CHAT_SELECTION_KEY = "chatModelConfigId"
 EMBED_SELECTION_KEY = "embedModelConfigId"
 
+# 上游识别用请求头：对话与 Embedding 客户端统一携带，便于网关/上游按调用方区分。
+# User-Agent 必须显式覆盖：OpenAI SDK 默认发 "AsyncOpenAI/Python x.y.z"，
+# 部分网关（如 WorkBuddy 路由面板）按 UA 的 product 段显示客户端名。
+# 值固定为客户端标识，不含任何凭据；如需改名只改这里（两处客户端共用）。
+CLIENT_ID_HEADERS: dict[str, str] = {
+    "X-Client": "XqlyClient",
+    "User-Agent": "XqlyClient/1.0",
+}
+
 REASONING_EFFORT_VALUES = ("off", "low", "high", "max")
 DEFAULT_REASONING_EFFORT = "high"
 
