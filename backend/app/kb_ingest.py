@@ -17,13 +17,15 @@ import logging
 import math
 import re
 import struct
+import threading
 from dataclasses import dataclass
-from functools import lru_cache
 
 from langchain_core.documents import Document
 from langchain_openai import OpenAIEmbeddings
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
+from . import model_runtime as _model_runtime
+from . import secret_crypto as _secret_crypto
 from .config import KB
 
 logger = logging.getLogger("uvicorn.error")
@@ -157,27 +159,39 @@ def chunk_markdown(text: str, chunk_size: int = CHUNK_SIZE, overlap: int = CHUNK
 # ── Embedding（LangChain OpenAIEmbeddings，OpenAI 兼容 /embeddings） ──
 
 
-@lru_cache(maxsize=1)
-def get_embeddings() -> OpenAIEmbeddings:
-    """OpenAI 兼容 Embedding 客户端（进程内单例）。
+# 进程内 Embedding 客户端缓存（按生效配置分档；不含明文密钥）
+_EMBED_CACHE: dict[tuple, OpenAIEmbeddings] = {}
+_EMBED_CACHE_LOCK = threading.Lock()
 
-    - ``base_url`` 指向硅基流动等 OpenAI 协议端点；
-    - ``check_embedding_ctx_length=False``：非 OpenAI 模型不要先用 tiktoken 切 token；
-    - ``model_kwargs={"encoding_format": "float"}``：直接拿浮点向量，避免 base64 解码口径差异；
-    - ``chunk_size`` 与历史批大小一致（32），``max_retries=1`` 等价原「失败重试一次」。
+
+def get_embeddings(runtime=None) -> OpenAIEmbeddings:
+    """OpenAI 兼容 Embedding 客户端（按生效配置分档缓存）。
+
+    runtime 为 model_runtime 解析出的嵌入配置（含后台选用或 .env 回落）；
+    未传时等于 .env 默认口径，保持旧调用方行为不变。
     """
-    return OpenAIEmbeddings(
-        model=KB.embed_model,
-        api_key=KB.embed_api_key or "not-needed",
-        base_url=KB.embed_base_url,
-        check_embedding_ctx_length=False,  # 非 OpenAI 模型不要先用 tiktoken 切 token
-        tiktoken_enabled=False,
-        chunk_size=EMBED_BATCH_SIZE,
-        max_retries=1,
-        timeout=EMBED_TIMEOUT,
-        # 直接要浮点向量（OpenAIEmbeddings 1.x 无独立 encoding_format 字段）
-        model_kwargs={"encoding_format": "float"},
-    )
+    rt = runtime or _model_runtime.env_embed_config()
+    key = (rt.provider_id, rt.config_id, rt.model, rt.base_url, _secret_crypto.fingerprint(rt.api_key))
+    with _EMBED_CACHE_LOCK:
+        cached = _EMBED_CACHE.get(key)
+        if cached is not None:
+            return cached
+        client = OpenAIEmbeddings(
+            model=rt.model,
+            api_key=rt.api_key or "not-needed",
+            base_url=rt.base_url,
+            check_embedding_ctx_length=False,  # 非 OpenAI 模型不要先用 tiktoken 切 token
+            tiktoken_enabled=False,
+            chunk_size=EMBED_BATCH_SIZE,
+            max_retries=1,
+            timeout=EMBED_TIMEOUT,
+            # 直接要浮点向量（OpenAIEmbeddings 1.x 无独立 encoding_format 字段）
+            model_kwargs={"encoding_format": "float"},
+        )
+        if len(_EMBED_CACHE) >= 4:
+            _EMBED_CACHE.pop(next(iter(_EMBED_CACHE)))
+        _EMBED_CACHE[key] = client
+        return client
 
 
 def _l2_normalize(vec: list[float]) -> list[float]:
@@ -196,25 +210,29 @@ def unpack_vector(blob: bytes) -> list[float]:
     return list(struct.unpack(f"<{len(blob) // 4}f", blob))
 
 
-def _normalize_and_check(vectors: list[list[float]]) -> list[list[float]]:
-    """维度校验 + L2 归一化（库内向量点积即余弦相似度）。"""
+def _normalize_and_check(vectors: list[list[float]], dimension: int) -> list[list[float]]:
+    """维度校验 + L2 归一化（库内向量点积即余弦相似度）。
+
+    dimension 取当前生效的嵌入维度（平台选用优先，未配置回落 KB_EMBED_DIM）。
+    """
     normalized: list[list[float]] = []
     for vec in vectors:
-        if len(vec) != KB.embed_dim:
+        if len(vec) != dimension:
             raise KBIngestError(
-                f"Embedding 维度不符：模型返回 {len(vec)} 维，配置 KB_EMBED_DIM={KB.embed_dim}，"
-                "请检查模型与 KB_EMBED_DIM 是否一致"
+                f"Embedding 维度不符：模型返回 {len(vec)} 维，当前配置维度={dimension}，"
+                "请检查嵌入模型与维度配置是否一致"
             )
         normalized.append(_l2_normalize([float(x) for x in vec]))
     return normalized
 
 
-def embed_documents(texts: list[str]) -> list[bytes]:
+def embed_documents(texts: list[str], runtime=None) -> list[bytes]:
     """批量 Embedding，返回 L2 归一化 float32 BLOB 列表（与库内历史数据同口径）。"""
+    rt = runtime or _model_runtime.env_embed_config()
     if not texts:
         return []
     try:
-        vectors = get_embeddings().embed_documents(list(texts))
+        vectors = get_embeddings(rt).embed_documents(list(texts))
     except KBIngestError:
         raise
     except Exception as e:  # 网络 / 上游 / SDK 异常统一转摄入错误，便于落 error_message
@@ -222,21 +240,22 @@ def embed_documents(texts: list[str]) -> list[bytes]:
         raise KBIngestError(f"Embedding 请求失败：{e}") from e
     if len(vectors) != len(texts):
         raise KBIngestError(f"Embedding 返回条数不符：期望 {len(texts)}，实际 {len(vectors)}")
-    return [pack_vector(vec) for vec in _normalize_and_check(vectors)]
+    return [pack_vector(vec) for vec in _normalize_and_check(vectors, rt.dimension)]
 
 
-def embed_query(text: str) -> list[float]:
+def embed_query(text: str, runtime=None) -> list[float]:
     """查询向量：同样 L2 归一化，与库内向量点积即余弦相似度。"""
+    rt = runtime or _model_runtime.env_embed_config()
     try:
-        vec = get_embeddings().embed_query(text)
+        vec = get_embeddings(rt).embed_query(text)
     except KBIngestError:
         raise
     except Exception as e:
         logger.warning("查询向量生成失败：%s", e)
         raise KBIngestError(f"Embedding 请求失败：{e}") from e
-    if len(vec) != KB.embed_dim:
+    if len(vec) != rt.dimension:
         raise KBIngestError(
-            f"Embedding 维度不符：模型返回 {len(vec)} 维，配置 KB_EMBED_DIM={KB.embed_dim}"
+            f"Embedding 维度不符：模型返回 {len(vec)} 维，当前配置维度={rt.dimension}"
         )
     return _l2_normalize([float(x) for x in vec])
 

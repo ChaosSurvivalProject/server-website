@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Optional
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
-from sqlalchemy import Float, Integer, LargeBinary, String, Text, UniqueConstraint, select
+from sqlalchemy import Float, ForeignKey, Integer, LargeBinary, String, Text, UniqueConstraint, select
 from sqlalchemy import event
 from sqlalchemy.pool import NullPool
 
@@ -735,6 +735,104 @@ class KBSetting(Base):
 
     key: Mapped[str] = mapped_column(String(64), primary_key=True)
     value: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+
+
+# ── 平台级模型配置（FLPR-85，与知识库解耦，客服只是消费方之一）──────
+# 设计要点：无 kb_ 前缀；provider.type 仅 chat / embed（无 both）；模型类型由 provider
+# 推导，model_configs 不设 scene/用途字段；当前选用独立 KV 表，不放 kb_settings。
+
+
+class ModelProvider(Base):
+    """模型提供商：type 仅 chat / embed；api_key 存 AES-256-GCM 密文串，绝不明文下发。"""
+
+    __tablename__ = "model_providers"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    type: Mapped[str] = mapped_column(String(16), nullable=False)  # chat | embed
+    base_url: Mapped[str] = mapped_column(String(512), nullable=False, default="", server_default="")
+    api_key: Mapped[str] = mapped_column(String(512), nullable=False, default="", server_default="")  # 密文
+    extra_body: Mapped[str] = mapped_column(Text, nullable=False, default="{}", server_default="{}")  # JSON 文本
+    remark: Mapped[str] = mapped_column(String(255), nullable=False, default="", server_default="")
+    create_time: Mapped[str] = mapped_column(String(30), nullable=False)
+    update_time: Mapped[str] = mapped_column(String(30), nullable=False)
+
+
+class ModelConfig(Base):
+    """模型定义：param 为 JSON 文本，字段按 provider.type 渲染/校验；无 scene 字段。"""
+
+    __tablename__ = "model_configs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    provider_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("model_providers.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    model: Mapped[str] = mapped_column(String(200), nullable=False)
+    display_name: Mapped[str] = mapped_column(String(128), nullable=False, default="", server_default="")
+    param: Mapped[str] = mapped_column(Text, nullable=False, default="{}", server_default="{}")
+    create_time: Mapped[str] = mapped_column(String(30), nullable=False)
+    update_time: Mapped[str] = mapped_column(String(30), nullable=False)
+
+    __table_args__ = (UniqueConstraint("provider_id", "model", name="uq_model_config_provider_model"),)
+
+
+class ModelSelection(Base):
+    """当前选用（独立表）：key = chatModelConfigId / embedModelConfigId，value = model_configs.id。"""
+
+    __tablename__ = "model_selections"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    value: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+
+
+# ── 嵌入模型全量重建（FLPR-22）─────────────────────────────────────
+# 后台切换嵌入模型后异步重建全部切片：进度 / 结果 / 回滚元数据落库，前端轮询；
+# 旧切片在重建成功提交前的同一事务里备份，失败时旧数据从未被改动（无半写入）。
+
+
+class KBRebuildJob(Base):
+    """一次全量重建任务：状态机 running → succeeded / failed / rolled_back。"""
+
+    __tablename__ = "kb_rebuild_jobs"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)  # uuid4 hex
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="running", server_default="running")
+    phase: Mapped[str] = mapped_column(String(32), nullable=False, default="preparing", server_default="preparing")
+    target_model: Mapped[str] = mapped_column(String(200), nullable=False, default="", server_default="")
+    target_dimension: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    source: Mapped[str] = mapped_column(String(32), nullable=False, default="effective", server_default="effective")
+    total_docs: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    rebuilt_docs: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    failed_docs: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    current_doc_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    current_doc_title: Mapped[str] = mapped_column(String(255), nullable=False, default="", server_default="")
+    # 每篇文档状态：{"documentId","title","status","errorMessage","chunkCount"}
+    docs_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]", server_default="[]")
+    # 结果汇总：{"succeeded":n,"failed":n,"failures":[...],"durationMs":n}
+    result_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}", server_default="{}")
+    # 变更前的 kb_settings 快照：{"embed_model":..., "embed_dim":..., "embed_pending_rebuild":...}
+    settings_backup_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}", server_default="{}")
+    error_message: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    has_backup: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    created_at: Mapped[str] = mapped_column(String(30), nullable=False)
+    updated_at: Mapped[str] = mapped_column(String(30), nullable=False)
+    finished_at: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)
+
+
+class KBRebuildBackupChunk(Base):
+    """重建成功提交前的旧切片备份（FLPR-22 回滚用；embedding 保留原始 float32 BLOB）。"""
+
+    __tablename__ = "kb_rebuild_backup_chunks"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    job_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    document_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    chunk_index: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    heading: Mapped[str] = mapped_column(String(255), nullable=False, default="", server_default="")
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    embedding: Mapped[Optional[bytes]] = mapped_column(LargeBinary, nullable=True)
+    char_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    original_chunk_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
 
 
 # ── MCP 扩展（智能客服 P1，docs/智能客服/智能客服P1需求—RAG架构升级与MCP扩展.md）──

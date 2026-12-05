@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, reactive, computed, watch, onMounted, onUnmounted } from "vue";
+import { useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { MdEditor } from "md-editor-v3";
 import "md-editor-v3/lib/style.css";
@@ -39,9 +40,11 @@ import {
   getKBDocumentDetail,
   getKBChunks,
   reindexKBDocument,
-  downloadKBDocument
+  downloadKBDocument,
+  getKBStats,
+  startKBRebuild
 } from "@/api/kb";
-import type { KBNodeItem, KBNodeType, KBDocumentItem, KBChunkItem } from "@/api/kb";
+import type { KBNodeItem, KBNodeType, KBDocumentItem, KBChunkItem, KBStats } from "@/api/kb";
 import TreePicker from "./components/TreePicker.vue";
 
 // 后台文件树（FLPR-75）：左树 / 右属性面板，单库「知识库」。
@@ -919,6 +922,46 @@ const onEditorUpload = async (uploadFile: { raw?: File }) => {
   }
 };
 
+// ── FLPR-22：全量重建入口 + 「未重建」警告横幅 ───────────────────
+const router = useRouter();
+const kbStats = ref<KBStats | null>(null);
+const fullRebuilding = ref(false);
+
+const fetchStats = async () => {
+  try {
+    kbStats.value = await getKBStats();
+  } catch {
+    // 统计失败不阻断文档树操作
+  }
+};
+
+const openFullRebuild = async () => {
+  try {
+    await ElMessageBox.confirm(
+      `将忽略 MD5 重嵌全部 ${kbStats.value?.documentCount ?? "—"} 篇文档（含手动新增），` +
+        "重建前自动备份旧索引，完成后不重启后端即恢复向量检索。确认开始全量重建？",
+      "全量重建向量索引",
+      { type: "warning", confirmButtonText: "确认重建", cancelButtonText: "取消" }
+    );
+  } catch {
+    return;
+  }
+  fullRebuilding.value = true;
+  try {
+    await startKBRebuild({ remark: "从知识库页发起" });
+    ElMessage.success("已提交全量重建，请到 客服设置 - 嵌入模型 tab 查看进度");
+    await fetchStats();
+  } catch (e: any) {
+    ElMessage.error(e.message || "提交全量重建失败");
+  } finally {
+    fullRebuilding.value = false;
+  }
+};
+
+const goEmbedSettings = () => {
+  router.push({ path: "/kb/settings", query: { tab: "embed" } });
+};
+
 onMounted(() => {
   onNarrow(mqNarrow);
   onPhone(mqPhone);
@@ -934,6 +977,7 @@ onMounted(() => {
     attributeFilter: ["class"]
   });
   loadTree();
+  fetchStats();
 });
 
 onUnmounted(() => {
@@ -967,11 +1011,37 @@ onUnmounted(() => {
         <el-button size="small" @click="toggleRecycleBin">
           {{ showRecycleBin ? "返回文档树" : "回收站" }}
         </el-button>
+        <el-button
+          type="warning"
+          plain
+          size="small"
+          :loading="fullRebuilding"
+          @click="openFullRebuild"
+        >
+          <el-icon><Refresh /></el-icon> 全量重建
+        </el-button>
         <el-button size="small" @click="loadTree">
           <el-icon><Refresh /></el-icon> 刷新
         </el-button>
       </div>
     </header>
+
+    <el-alert
+      v-if="kbStats?.embedPendingRebuild || (kbStats && !kbStats.dimConsistent)"
+      type="warning"
+      :closable="false"
+      show-icon
+      title="嵌入模型配置已变更，文档尚未按新模型重建"
+      class="kb-rebuild-banner"
+    >
+      <template #default>
+        当前检索结果可能异常。请到
+        <el-button link type="primary" @click="goEmbedSettings">
+          客服设置 - 嵌入模型 tab
+        </el-button>
+        预检并发起全量重建，完成后不重启后端即恢复向量检索。
+      </template>
+    </el-alert>
 
     <div class="kb-main">
       <!-- 左侧树面板：窄屏变抽屉（顶部「目录」按钮打开、遮罩关闭） -->
@@ -1575,6 +1645,14 @@ onUnmounted(() => {
   font-size: 12px;
   font-weight: 400;
   color: var(--el-text-color-secondary);
+}
+.kb-rebuild-banner {
+  margin-bottom: 14px;
+}
+.kb-rebuild-banner .el-button {
+  vertical-align: baseline;
+  padding: 0;
+  height: auto;
 }
 .kb-head-actions {
   display: flex;

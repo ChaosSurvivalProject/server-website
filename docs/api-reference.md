@@ -127,7 +127,11 @@
 | DELETE | `/api/kb/admin/documents/{id}` | 删除独立文档（**需管理员**；归属文档树的文档返回 400，请在文档树删除节点；同时清理上传原件） |
 | GET | `/api/kb/admin/documents/{id}/chunks` | 切片预览（**需管理员**） |
 | POST | `/api/kb/admin/documents/{id}/reindex` | 重建（**需管理员**；幂等：有 `content_md` 时整篇重建，否则重嵌入现有切片） |
-| GET | `/api/kb/admin/stats` | 统计（**需管理员**；文档数 / 切片数 / 索引版本 / 维度一致性 / 总字符数） |
+| GET | `/api/kb/admin/stats` | 统计（**需管理员**；文档数 / 切片数 / 索引版本 / 维度一致性 / 总字符数；另下发 `embedModel`/`embedDim` 库内记录、`effectiveEmbedModel`/`effectiveEmbedDim` 生效值与 `embedPendingRebuild` 待重建标记） |
+| POST | `/api/kb/admin/embed/precheck` | 嵌入模型候选配置预检（**需管理员**；body `{configId?, model?, baseUrl?, apiKey?, dimension?}`；`configId` 优先，**不读当前选用、不写库**；返回 `ok`/`model`/`configuredDimension`/`actualDimension`/`dimensionMatch`/`latencyMs`，连通性失败时 `ok=false` 而非 HTTP 错误；API Key 绝不下发） |
+| POST | `/api/kb/admin/embed/rebuild/start` | 启动全量重建（**需管理员**；body `{remark?}`；按当前生效嵌入配置重嵌全部文档（忽略 MD5、覆盖 `manual`）；异步任务，重复调用返回已有 `jobId` 幂等） |
+| GET | `/api/kb/admin/embed/rebuild/progress` | 重建进度（**需管理员**；参数 `jobId?`, `runningPage`, `queuedPage`, `pageSize`(默认 10)；返回 `percent` = 已重建/全部、`docs`=全部文档含 `status`(queued/running/succeeded/failed)/`chunkCount`/`errorMessage`（后台统一进度表格用，按状态排序 + 彩色标签）、`running`/`queued` 两个分页列表（兼容旧前端）、结果汇总与 `canRollback`） |
+| POST | `/api/kb/admin/embed/rebuild/rollback` | 回滚到重建前（**需管理员**；body `{jobId?}`；还原旧切片 + `kb_settings` 快照 + `model_selections.embedModelConfigId`，bump `index_version`；未写入变更的任务返回无需回滚） |
 
 ### 知识库文档树与 SSR 展示
 
@@ -178,8 +182,10 @@ SSR 展示路由（非 `/api` 前缀，直出完整 HTML、不依赖 JS）：
 | PUT | `/api/kb/admin/mcp/tools/batch-toggle` | 按 Server 批量勾选/取消 |
 | GET | `/api/kb/admin/tool-config` | 内置检索工具配置（§2.3 系统级常驻） |
 | PUT | `/api/kb/admin/tool-config` | 更新内置工具配置（工具名/描述/Top-K/命中阈值，即时生效） |
-| GET | `/api/kb/admin/chat-config` | 客服模型设置（**需管理员**；返回生效 `model` + `modelDefault`(\.env) + `modelConfigured` + `baseUrl` + 当前思考强度 `reasoningEffort` 与可选项 `options`） |
-| PUT | `/api/kb/admin/chat-config` | 更新对话模型 / 思考强度（**需管理员**；body: `{model?: string, reasoningEffort: off\|low\|high\|max}`；`model` 传空串 = 清除覆盖回退 `.env`、省略 = 不改动；写 `kb_settings.chat_model` / `chat_reasoning_effort`，**即时生效**、无需重启） |
+| GET | `/api/kb/admin/chat-config` | 思考强度设置 + 当前平台选用模型只读展示（**需管理员**；`model` 取自平台选用，`modelConfigured`=是否已选用，`modelDefault`/`baseUrl` 恒空。**对话模型在「AI设置 - 模型配置」维护，见 `/api/models/*`**） |
+| PUT | `/api/kb/admin/chat-config` | 更新思考强度（**需管理员**；body: `{reasoningEffort: off\|low\|high\|max}`；`model` 字段保留兼容但忽略，不再写 `kb_settings.chat_model`；**即时生效**、无需重启） |
+| GET | `/api/kb/admin/enabled` | 读取智能客服启用状态（**需管理员**；`enabled`=页面开关、`effective`=实际对外状态、`reason`/`reasonHint`=未启用原因、`envEnabled`=服务端 KB_ENABLED） |
+| PUT | `/api/kb/admin/enabled` | 切换智能客服页面开关（**需管理员**；body: `{enabled: boolean}`；开启时校验对话/向量模型均已选用否则 400；写 `kb_settings.kb_enabled`，**即时生效**、无需重启） |
 | GET | `/api/kb/admin/models` | 拉取上游网关可用模型列表（**需管理员**；代理 `GET {KB_CHAT_BASE_URL}/models`，返回 `{models:[{id,name,ownedBy,reasoning}], count}`；供后台「获取模型列表」按钮选模型回填，失败 502） |
 
 MCP 鉴权（2026-11-15）：HTTP/SSE 支持 `authType` 三选——`none` 无鉴权 / `bearer`（`Authorization: Bearer <authToken>`）/ `api_key`（自定义头 `apiKeyHeader`，空 = `X-API-Key`，值为 `authToken`）；`headers` 是额外自定义头（同名时鉴权值优先）。stdio 走 `env` 注入子进程环境变量（MCP 标准，HTTP/SSE 的 env 无意义会被忽略）；stdio 与 HTTP 的凭据字段互斥，切换传输时由后端自动清理对应字段。
@@ -208,6 +214,35 @@ data: [DONE]                 ← 一定发（try/finally 保证）
 - 每次摄入或删除自增 `kb_settings.index_version`，服务端下次对话自动重建内存索引，**无需重启**（设计点，勿改成"重启生效"）。
 
 知识库配置（`backend/.env`，**已 gitignore，含 API Key 勿提交**）：总开关 `KB_ENABLED`；对话模型 `KB_CHAT_BASE_URL` / `KB_CHAT_API_KEY` / `KB_CHAT_MODEL`（OpenAI 兼容）+ 思考强度缺省 `KB_CHAT_REASONING_EFFORT`（`off\|low\|high\|max`，默认 `high`=中；后台「智能客服 → 客服设置」可覆盖、即时生效）+ 可选 `KB_CHAT_EXTRA_BODY`（厂商私有参数原样 merge）；Embedding `KB_EMBED_BASE_URL` / `KB_EMBED_API_KEY` / `KB_EMBED_MODEL` / `KB_EMBED_DIM`；检索 `KB_TOP_K` / `KB_MIN_SCORE` / `KB_MAX_CHUNKS` 等；文案 `KB_TITLE` / `KB_GREETING` / `KB_FALLBACK_HINT`；文档上传 `KB_UPLOAD_DIR`（默认 `backend/data/kb_uploads`，已 gitignore）/ `KB_UPLOAD_MAX_MB`（单文件上限，默认 20）。改 `.env` 需重启后端生效（思考强度后台改则无需重启）。启动自检：密钥缺失 → 客服自动关闭（`/kb/info` 返回 `enabled:false`，`/kb/chat` 503）；库内向量维度/模型与配置不一致 → 关闭向量检索降级为仅 FTS，`/kb/admin/stats` 标记"需重建索引"。
+
+## 模型配置平台化（FLPR-85）
+
+平台级模型配置（供应商 / 模型配置 / 选择项）与知识库模块解耦：三张新表 `model_providers` / `model_configs` / `model_selections`（均无 `kb_` 前缀），对话与 Embedding 的运行时配置统一由「选择项 → 模型配置 → 供应商」解析，未配置时回退 `.env`。设计决策见 `docs/智能客服/模型配置平台化决策记录.md`。以下接口**全部需管理员** + `{code, message, data}` 包络 + 字段 camelCase；仅当 `MODEL_SECRET_KEY`（base64 编码的 32 字节）配置合法时注册，否则整组路由不存在，系统按 `.env` 行为运行。
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/api/models/providers` | 供应商列表（返回 `{providers, count}`，每项为 `ProviderOut`） |
+| POST | `/api/models/providers` | 新建供应商（body: `{name, type: "chat"\|"embed", baseUrl, apiKey?, extraBody?, remark?}`；返回 `ProviderOut`） |
+| PUT | `/api/models/providers/{id}` | 编辑供应商（body 同上，均可选；**`apiKey` 留空 / 省略 = 保留原加密值**；返回 `ProviderOut`） |
+| DELETE | `/api/models/providers/{id}` | 删除供应商（**有 `model_configs` 引用、或当前被选择项引用时拒绝**，返回明确提示） |
+| POST | `/api/models/providers/{id}/test` | 连通性测试（用库内存放的密钥解密后现场请求一次，**不落库**；恒 200，返回 `{ok, message, models?, elapsedMs}`，失败时 `ok=false`） |
+| GET | `/api/models/providers/{id}/models` | 拉取上游模型列表（代理 `GET {baseUrl}/models`，内存注入解密后的 Key；返回 `{models, count}`，失败 502） |
+| GET | `/api/models/configs` | 模型配置列表（可选 query `providerType`（`chat`\|`embed`）/ `providerId`；返回 `{configs, count}`，每项含 `type` 与 `providerName`） |
+| POST | `/api/models/configs` | 新建模型配置（body: `{providerId, model, displayName?, param?}`；返回 `ConfigOut`） |
+| PUT | `/api/models/configs/{id}` | 编辑模型配置（body: `{providerId, model, displayName, param}`，必填；返回 `ConfigOut`） |
+| DELETE | `/api/models/configs/{id}` | 删除模型配置（**被选择项引用时拒绝**，返回明确提示） |
+| GET | `/api/models/selections` | 当前选择项（`data` 为 `SelectionsOut`） |
+| PUT | `/api/models/selections` | 更新选择项（body: `{chatModelConfigId?, embedModelConfigId?}`；传 `null` / 空串 = 清除该选择并回退 `.env`；返回 `SelectionsOut`） |
+
+**响应对象字段**
+
+- `ProviderOut`：`{id, name, type, baseUrl, hasApiKey, extraBody, remark, createTime, updateTime}`。`type` 为 `chat`\|`embed`；`hasApiKey` 为布尔（是否已存 API Key），**响应中只有该布尔，绝无 `apiKey` 明文**；`extraBody` 为厂商私有参数对象（原样 merge 进上游请求体）。
+- `ConfigOut`：`{id, providerId, providerName, type, model, displayName, param, createTime, updateTime}`。`type` 由关联供应商的 `chat`\|`embed` 推导（`model_configs` 本身无 `scene` / 用途字段）；`param` 按 `type` 解释——chat 为 `{contextWindow, maxOutputTokens, reasoningEffort, extraBody}`，embed 为 `{dimension}`；**不含任何密钥字段**。
+- `SelectionsOut`：`{chatModelConfigId, embedModelConfigId, chatModelConfig, embedModelConfig, chatDefault, embedDefault, embedPendingRebuild}`。两个 `*ModelConfigId` 为 `null` 表示该项未选择、回退 `.env`（`KB_CHAT_*` / `KB_EMBED_*`）；`chatDefault` / `embedDefault` 给出 `.env` 口径的模型 / 地址 / 维度供后台展示；`embedPendingRebuild=true` 表示嵌入模型或维度已变更、待全量重建（重建归 FLPR-22）。
+
+- **密钥存储**：`api_key` 以 AES-256-GCM 落库，密文格式 `v1:<base64 nonce(12B)>:<base64 ciphertext+tag>`，AAD 固定为 `provider:<id>`（密文与供应商行绑定，挪到别的行无法解密）；主密钥来自环境变量 `MODEL_SECRET_KEY`（base64 32 字节），**不入库、不进代码仓库、不出现在响应 / 日志 / 异常堆栈**。依赖 `cryptography>=43`（`backend/requirements.txt`）。编辑供应商时 `apiKey` 留空即保留原密文（不会清空，也不会覆盖）。
+- **生效解析**：`kb_llm` / `kb_ingest` / `kb_index` / `kb_retrieve` 每次按需解析——选择项 → `model_configs.param` + 供应商 `base_url` / `api_key`（仅内存中解密）。对话客户端按 `(effort, model, provider, params)` 缓存，**下轮对话即切到新模型，无需重启服务**；选择项为空或配置缺失时回落 `.env`，行为与未上线本功能时完全一致。
+- **Embedding 选择变更**：写 `kb_settings.embed_model` / `embed_dim`，置 `kb_settings.embed_pending_rebuild=1` 并 bump `kb_settings.index_version`；`GET /api/kb/admin/stats` 暴露 `embedPendingRebuild` 与生效的 embed 模型 / 维度。**重建流程不在本功能内**（见 FLPR-22 / `TODO.md`）。
 
 ## 员工名片
 
@@ -421,7 +456,7 @@ python3 staff_expire.py --dry-run   # 只统计，不写库
 | GET | `/api/kb/info` | 智能客服元信息（见本文「知识库 / 智能客服」一节） |
 | POST | `/api/kb/chat` | 智能客服流式问答（SSE，两个包络例外之一） |
 | GET | `/api/messages/stream` | 站内信实时推送（SSE，另一个包络例外；见「站内信」一节） |
-| * | `/api/kb/admin/mcp/*`、`/api/kb/admin/tool-config`、`/api/kb/admin/tool-logs`、`/api/kb/admin/chat-config`、`/api/kb/admin/models` | 智能客服 P1：MCP Server 管理 / 工具白名单 / 内置工具配置 / 调用审计 / 客服模型设置（模型+思考强度）/ 上游模型列表（见「MCP 扩展」小节） |
+| * | `/api/kb/admin/mcp/*`、`/api/kb/admin/tool-config`、`/api/kb/admin/tool-logs`、`/api/kb/admin/chat-config`、`/api/kb/admin/enabled`、`/api/kb/admin/models` | 智能客服 P1：MCP Server 管理 / 工具白名单 / 内置工具配置 / 调用审计 / 思考强度设置 / 启用开关 / 上游模型列表（见「MCP 扩展」小节） |
 
 ## 图片上传
 

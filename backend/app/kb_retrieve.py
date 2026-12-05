@@ -24,7 +24,7 @@ from sqlalchemy import bindparam, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from . import database as _database
-from . import kb_index, kb_ingest
+from . import kb_index, kb_ingest, model_runtime
 from .config import KB
 
 logger = logging.getLogger("uvicorn.error")
@@ -110,8 +110,9 @@ async def retrieve(
     if KB.vector_enabled and allow_vector and kb_index.vector_available:
         loaded = await kb_index.index.ensure_loaded(db)
         if loaded and kb_index.vector_available:
+            effective = await model_runtime.resolve_embed_config(db)
             try:
-                qv = await asyncio.to_thread(kb_ingest.embed_query, question)
+                qv = await asyncio.to_thread(kb_ingest.embed_query, question, effective)
                 vec_ranked = kb_index.index.top_k(qv, _PER_PATH_K)
             except kb_ingest.KBIngestError as e:
                 # 查询向量失败降级为仅 FTS，不让一次网络抖动打死整条对话

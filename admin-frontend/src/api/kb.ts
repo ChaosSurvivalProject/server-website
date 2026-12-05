@@ -41,6 +41,11 @@ export type KBStats = {
   actualDims: Record<string, number>;  // 全库实际切片维度分布（FLPR-73 验收依据）
   totalChars: number;
   vectorEnabled: boolean;
+  /** FLPR-22：嵌入配置已变更但尚未全量重建（未重建警告横幅的判据） */
+  embedPendingRebuild: boolean;
+  /** FLPR-22：当前生效的嵌入模型 / 维度（平台选用优先，空则 .env） */
+  effectiveEmbedModel: string;
+  effectiveEmbedDim: number;
 };
 
 /** 知识库统计 */
@@ -428,6 +433,25 @@ export const getKBToolConfig = () => {
   return http.request<KBToolConfig>("get", "/api/kb/admin/tool-config");
 };
 
+/** 智能客服启用状态（页面开关；effective 为实际对外状态） */
+export type KBEnabledState = {
+  enabled: boolean;
+  effective: boolean;
+  reason: string;
+  reasonHint: string;
+  envEnabled: boolean;
+};
+
+/** 读取智能客服启用状态 */
+export const getKBEnabled = () => {
+  return http.request<KBEnabledState>("get", "/api/kb/admin/enabled");
+};
+
+/** 切换智能客服页面开关（开启要求对话/向量模型都已选用，即时生效） */
+export const setKBEnabled = (enabled: boolean) => {
+  return http.request<KBEnabledState>("put", "/api/kb/admin/enabled", { data: { enabled } });
+};
+
 /** 内置工具配置更新（即时生效） */
 export const updateKBToolConfig = (data: KBToolConfig) => {
   return http.request<KBToolConfig>("put", "/api/kb/admin/tool-config", { data });
@@ -510,5 +534,127 @@ export const getKBChatModels = () => {
   return http.request<{ models: KBChatModelItem[]; count: number }>(
     "get",
     "/api/kb/admin/models"
+  );
+};
+
+// ── FLPR-22：Embedding 模型切换与引导式全量重建 ──────────────────
+
+/** 候选嵌入配置：configId 优先（已配置的模型定义），否则用内联值做未落库测试 */
+export type KBEmbedCandidate = {
+  configId?: number | null;
+  model?: string;
+  baseUrl?: string;
+  apiKey?: string;
+  dimension?: number;
+};
+
+/** 预检结果（连通性 + 上游真实维度；不写库） */
+export type KBEmbedPrecheck = {
+  ok: boolean;
+  source: string;
+  message: string;
+  model: string;
+  baseUrl: string;
+  configuredDimension: number;
+  actualDimension: number;
+  dimensionMatch: boolean;
+  latencyMs: number;
+  currentModel: string;
+  currentDimension: number;
+};
+
+/** 预检候选嵌入配置（落库前暴露连通性与真实维度） */
+export const precheckKBEmbed = (data: KBEmbedCandidate) => {
+  return http.request<KBEmbedPrecheck>("post", "/api/kb/admin/embed/precheck", {
+    data
+  });
+};
+
+/** 全量重建任务状态 */
+export type KBRebuildStatus = "idle" | "running" | "succeeded" | "failed" | "rolled_back";
+
+/** 重建文档行（正在重建 / 排队中） */
+export type KBRebuildDoc = {
+  documentId: number;
+  title: string;
+  status: "queued" | "running" | "succeeded" | "failed";
+  errorMessage?: string;
+  chunkCount?: number;
+};
+
+/** 分页列表（每页 10 条） */
+export type KBRebuildDocPage = {
+  items: KBRebuildDoc[];
+  total: number;
+  page: number;
+  pageSize: number;
+};
+
+/** 重建进度响应 */
+export type KBRebuildProgress = {
+  hasJob: boolean;
+  jobId?: string;
+  status: KBRebuildStatus;
+  phase?: string;
+  targetModel?: string;
+  targetDimension?: number;
+  totalDocs: number;
+  rebuiltDocs: number;
+  failedDocs: number;
+  percent: number;
+  currentDoc?: { documentId: number; title: string } | null;
+  /** 全部文档（含状态），统一进度表格用；按 status 排序后展示 */
+  docs?: Array<{
+    documentId: number;
+    title: string;
+    status: "queued" | "running" | "succeeded" | "failed";
+    errorMessage: string;
+    chunkCount: number;
+  }>;
+  running: KBRebuildDocPage;
+  queued: KBRebuildDocPage;
+  result?: {
+    succeeded?: number;
+    failed?: number;
+    failures?: Array<{ documentId: number; title: string; error: string }>;
+    durationMs?: number;
+    chunkCount?: number;
+  };
+  errorMessage?: string;
+  canRollback?: boolean;
+  createdAt?: string;
+  finishedAt?: string | null;
+};
+
+/** 启动全量重建（异步；重复点击返回已有任务） */
+export const startKBRebuild = (data?: { remark?: string }) => {
+  return http.request<{
+    jobId: string;
+    alreadyRunning: boolean;
+    totalDocs: number;
+    targetModel: string;
+    targetDimension: number;
+    remark: string;
+  }>("post", "/api/kb/admin/embed/rebuild/start", { data: data || {} });
+};
+
+/** 轮询重建进度；runningPage / queuedPage 从 1 开始，pageSize 默认 10 */
+export const getKBRebuildProgress = (params?: {
+  jobId?: string;
+  runningPage?: number;
+  queuedPage?: number;
+  pageSize?: number;
+}) => {
+  return http.request<KBRebuildProgress>("get", "/api/kb/admin/embed/rebuild/progress", {
+    params: params || {}
+  });
+};
+
+/** 回滚到重建前状态（旧切片 + kb_settings + 模型选用） */
+export const rollbackKBRebuild = (jobId?: string) => {
+  return http.request<{ jobId: string; rolledBack: boolean; message: string }>(
+    "post",
+    "/api/kb/admin/embed/rebuild/rollback",
+    { data: jobId ? { jobId } : {} }
   );
 };
