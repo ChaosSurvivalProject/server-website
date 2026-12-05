@@ -225,11 +225,24 @@ const resultLoading = ref(false);
 const result = ref<ResultPayload | null>(null);
 const resultProviderId = ref<number | null>(null);
 
+// 上游模型列表搜索（id / name / ownedBy 模糊匹配，大小写不敏感）
+const modelKeyword = ref("");
+const filteredResultModels = computed(() => {
+  const models = result.value?.models || [];
+  const kw = modelKeyword.value.trim().toLowerCase();
+  return kw
+    ? models.filter(m =>
+        [m.id, m.name, m.ownedBy].some(v => (v || "").toLowerCase().includes(kw))
+      )
+    : models;
+});
+
 const showResult = async (row: ModelProvider, mode: "test" | "models") => {
   resultMode.value = mode;
   resultTitle.value = mode === "test" ? `连通性测试 · ${row.name}` : `模型列表 · ${row.name}`;
   resultProviderId.value = row.id;
   result.value = null;
+  modelKeyword.value = ""; // 每次打开重置搜索
   resultDialogVisible.value = true;
   resultLoading.value = true;
   try {
@@ -790,9 +803,16 @@ onUnmounted(() => {
           </div>
           <div v-if="result.models?.length" class="result-models">
             <div class="result-models-head">
-              模型列表（{{ result.count ?? result.models.length }}）
+              <span>模型列表（{{ filteredResultModels.length }} / {{ result.count ?? result.models.length }}）</span>
+              <el-input
+                v-model="modelKeyword"
+                placeholder="搜索模型 ID / 名称 / 归属"
+                clearable
+                size="small"
+                class="model-search"
+              />
             </div>
-            <div v-for="m in result.models" :key="m.id" class="result-model-row">
+            <div v-for="m in filteredResultModels" :key="m.id" class="result-model-row">
               <div class="model-main">
                 <span class="mono">{{ m.id }}</span>
                 <el-tag v-if="m.reasoning" size="small" type="success" effect="plain">可思考</el-tag>
@@ -802,6 +822,9 @@ onUnmounted(() => {
               <el-button size="small" type="primary" @click="useRemoteModel(m)">
                 用此模型新建配置
               </el-button>
+            </div>
+            <div v-if="!filteredResultModels.length" class="result-no-match">
+              没有匹配的模型，试试其他关键词
             </div>
           </div>
           <el-empty
@@ -938,10 +961,29 @@ onUnmounted(() => {
   border-radius: 6px;
 }
 .result-models-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   padding: 8px 12px;
   font-size: 13px;
   color: var(--el-text-color-secondary);
+  background: var(--el-bg-color);
   border-bottom: 1px solid var(--el-border-color-lighter);
+}
+.model-search {
+  width: 240px;
+  max-width: 100%;
+}
+.result-no-match {
+  padding: 24px 12px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--el-text-color-secondary);
 }
 .result-model-row {
   display: flex;
