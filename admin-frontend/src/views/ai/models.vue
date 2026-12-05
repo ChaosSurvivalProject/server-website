@@ -267,6 +267,46 @@ const chatReasoningEffort = ref<string>("high");
 const chatExtraText = ref("");
 const embedDimension = ref(1024);
 
+// ── 上游模型列表（在弹窗内直接拉取，横向 tag 单选） ────────────
+const remoteModels = ref<RemoteModel[]>([]);
+const remoteModelsLoading = ref(false);
+const remoteModelsFetched = ref(false);
+const remoteModelsError = ref("");
+
+/** 从当前选中的提供商拉取上游模型列表；结果只用于本弹窗展示与快速填入 */
+const fetchRemoteModels = async () => {
+  if (!configProviderId.value) {
+    ElMessage.warning("请先选择模型提供商");
+    return;
+  }
+  remoteModelsLoading.value = true;
+  remoteModelsError.value = "";
+  try {
+    const r = await listProviderModels(configProviderId.value);
+    remoteModels.value = r.models || [];
+    remoteModelsFetched.value = true;
+    if (!remoteModels.value.length) {
+      remoteModelsError.value = "上游未返回任何模型";
+    }
+  } catch (e: any) {
+    remoteModels.value = [];
+    remoteModelsFetched.value = true;
+    remoteModelsError.value = e.message || "获取模型列表失败";
+  } finally {
+    remoteModelsLoading.value = false;
+  }
+};
+
+/** 点击模型 tag：模型 ID 回填；展示名称为空或仍是上次自动带出时，跟随新模型更新（手填的不覆盖） */
+const autoDisplayName = ref("");
+const pickRemoteModel = (m: RemoteModel) => {
+  configModel.value = m.id;
+  if (!configDisplayName.value.trim() || configDisplayName.value === autoDisplayName.value) {
+    configDisplayName.value = m.name || m.id;
+    autoDisplayName.value = configDisplayName.value;
+  }
+};
+
 const configProviderOptions = computed(() =>
   providers.value.filter(p => p.type === configType.value)
 );
@@ -281,6 +321,12 @@ watch(configType, () => {
   if (!configProviderOptions.value.some(p => p.id === configProviderId.value)) {
     configProviderId.value = null;
   }
+});
+// 切换提供商后上游模型列表失效，清空（避免展示上一个提供商的模型）
+watch(configProviderId, () => {
+  remoteModels.value = [];
+  remoteModelsFetched.value = false;
+  remoteModelsError.value = "";
 });
 
 const openConfigCreate = (prefill?: {
@@ -300,6 +346,10 @@ const openConfigCreate = (prefill?: {
   chatReasoningEffort.value = "high";
   chatExtraText.value = "";
   embedDimension.value = 1024;
+  remoteModels.value = [];
+  remoteModelsFetched.value = false;
+  remoteModelsError.value = "";
+  autoDisplayName.value = "";
   configDialogVisible.value = true;
 };
 
@@ -317,6 +367,10 @@ const openConfigEdit = (row: ModelConfig) => {
   } else {
     embedDimension.value = row.param.dimension;
   }
+  remoteModels.value = [];
+  remoteModelsFetched.value = false;
+  remoteModelsError.value = "";
+  autoDisplayName.value = "";
   configDialogVisible.value = true;
 };
 
@@ -621,7 +675,32 @@ onUnmounted(() => {
           </div>
         </el-form-item>
         <el-form-item label="模型 ID" required>
-          <el-input v-model="configModel" placeholder="如 deepseek-chat" />
+          <div class="model-id-row">
+            <el-input v-model="configModel" placeholder="如 deepseek-chat" class="model-id-input" />
+            <el-button :icon="Connection" :loading="remoteModelsLoading" @click="fetchRemoteModels">
+              获取模型列表
+            </el-button>
+          </div>
+          <div v-if="remoteModelsFetched" class="remote-models">
+            <div v-if="remoteModelsError" class="form-hint">{{ remoteModelsError }}</div>
+            <template v-else>
+              <div class="remote-models-hint">点击选择（已选 {{ remoteModels.length }} 个，单选）</div>
+              <div class="remote-model-tags">
+                <el-tag
+                  v-for="m in remoteModels"
+                  :key="m.id"
+                  :type="configModel === m.id ? 'success' : 'info'"
+                  :effect="configModel === m.id ? 'dark' : 'plain'"
+                  size="small"
+                  class="remote-model-tag"
+                  @click="pickRemoteModel(m)"
+                >
+                  {{ m.id }}
+                </el-tag>
+              </div>
+            </template>
+          </div>
+          <div v-else-if="!configProviderId" class="form-hint">选择提供商后可拉取其可用模型列表</div>
         </el-form-item>
         <el-form-item label="展示名称" required>
           <el-input v-model="configDisplayName" placeholder="如 DeepSeek V4 Flash" />
@@ -793,6 +872,41 @@ onUnmounted(() => {
   font-size: 12px;
   line-height: 1.5;
   color: var(--el-text-color-secondary);
+}
+.model-id-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  width: 100%;
+}
+.model-id-input {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+.remote-models {
+  width: 100%;
+  margin-top: 8px;
+}
+.remote-models-hint {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--el-text-color-secondary);
+  margin-bottom: 6px;
+}
+.remote-model-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 120px;
+  overflow-y: auto;
+}
+.remote-model-tag {
+  cursor: pointer;
+  user-select: none;
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .embed-hint {
   margin: 0 0 12px 120px;
