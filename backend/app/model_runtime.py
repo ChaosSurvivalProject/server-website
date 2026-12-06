@@ -238,7 +238,7 @@ async def _resolve_provider_config(
     )
     pair = result.first()
     if not pair:
-        logger.warning("模型选用 %s=%s 无有效 %s 配置，回落 .env", selection_key, config_id, expected_type)
+        logger.warning("模型选用 %s=%s 无有效 %s 配置，按未配置处理", selection_key, config_id, expected_type)
         return None
     return pair[0], pair[1]
 
@@ -247,12 +247,12 @@ def _decrypt_or_empty(ciphertext: str, provider_id: int) -> str:
     if not ciphertext:
         return ""
     if not secret_crypto.available():
-        logger.warning("模型 api_key 主密钥不可用，provider=%s 的密钥按空处理（回落 .env 默认）", provider_id)
+        logger.warning("模型 api_key 主密钥不可用，provider=%s 的密钥按空处理（该模型视为未配置）", provider_id)
         return ""
     try:
         return secret_crypto.decrypt(ciphertext, provider_id)
     except (secret_crypto.CiphertextInvalid, secret_crypto.SecretKeyUnavailable) as e:
-        logger.warning("模型 api_key 解密失败，provider=%s：%s（回落 .env 默认）", provider_id, e)
+        logger.warning("模型 api_key 解密失败，provider=%s：%s（该模型视为未配置）", provider_id, e)
         return ""
 
 

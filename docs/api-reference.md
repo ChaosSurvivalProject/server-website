@@ -213,11 +213,13 @@ data: [DONE]                 ← 一定发（try/finally 保证）
 - `source_type` / `source_path` 仅为兼容旧镜像回退而保留的 DB 列，**不再对外读写**；后台 API 不再提供「来源」筛选参数。
 - 每次摄入或删除自增 `kb_settings.index_version`，服务端下次对话自动重建内存索引，**无需重启**（设计点，勿改成"重启生效"）。
 
-知识库配置（`backend/.env`，**已 gitignore，含 API Key 勿提交**）：总开关 `KB_ENABLED`；对话模型 `KB_CHAT_BASE_URL` / `KB_CHAT_API_KEY` / `KB_CHAT_MODEL`（OpenAI 兼容）+ 思考强度缺省 `KB_CHAT_REASONING_EFFORT`（`off\|low\|high\|max`，默认 `high`=中；后台「智能客服 → 客服设置」可覆盖、即时生效）+ 可选 `KB_CHAT_EXTRA_BODY`（厂商私有参数原样 merge）；Embedding `KB_EMBED_BASE_URL` / `KB_EMBED_API_KEY` / `KB_EMBED_MODEL` / `KB_EMBED_DIM`；检索 `KB_TOP_K` / `KB_MIN_SCORE` / `KB_MAX_CHUNKS` 等；文案 `KB_TITLE` / `KB_GREETING` / `KB_FALLBACK_HINT`；文档上传 `KB_UPLOAD_DIR`（默认 `backend/data/kb_uploads`，已 gitignore）/ `KB_UPLOAD_MAX_MB`（单文件上限，默认 20）。改 `.env` 需重启后端生效（思考强度后台改则无需重启）。启动自检：密钥缺失 → 客服自动关闭（`/kb/info` 返回 `enabled:false`，`/kb/chat` 503）；库内向量维度/模型与配置不一致 → 关闭向量检索降级为仅 FTS，`/kb/admin/stats` 标记"需重建索引"。
+知识库配置（`backend/.env`，**已 gitignore，勿提交**）：总开关 `KB_ENABLED`；检索 `KB_TOP_K` / `KB_MIN_SCORE` / `KB_MAX_CHUNKS` 等；文案 `KB_TITLE` / `KB_GREETING` / `KB_FALLBACK_HINT`；文档上传 `KB_UPLOAD_DIR`（默认 `backend/data/kb_uploads`，已 gitignore）/ `KB_UPLOAD_MAX_MB`（单文件上限，默认 20）。改 `.env` 需重启后端生效。
+
+**模型（对话 / Embedding）不再通过 `.env` 配置**（2026-12-06 起示例文件已移除 `KB_CHAT_*` / `KB_EMBED_*`）：在后台「模型配置」录入供应商（baseUrl / apiKey / 模型名）并在「客服设置」选用后即时生效，apiKey 以 AES-256-GCM 加密落库；加密主密钥首次启动自动生成到数据目录 `model_master_key.txt`（0600，随数据卷持久化）。启动自检：未选用模型 → 客服不可用（`/kb/info` 返回 `enabled:false`，`/kb/chat` 503）；库内向量维度/模型与配置不一致 → 关闭向量检索降级为仅 FTS，`/kb/admin/stats` 标记"需重建索引"。
 
 ## 模型配置平台化（FLPR-85）
 
-平台级模型配置（供应商 / 模型配置 / 选择项）与知识库模块解耦：三张新表 `model_providers` / `model_configs` / `model_selections`（均无 `kb_` 前缀），对话与 Embedding 的运行时配置统一由「选择项 → 模型配置 → 供应商」解析，未配置时回退 `.env`。设计决策见 `docs/智能客服/模型配置平台化决策记录.md`。以下接口**全部需管理员** + `{code, message, data}` 包络 + 字段 camelCase；仅当 `MODEL_SECRET_KEY`（base64 编码的 32 字节）配置合法时注册，否则整组路由不存在，系统按 `.env` 行为运行。
+平台级模型配置（供应商 / 模型配置 / 选择项）与知识库模块解耦：三张新表 `model_providers` / `model_configs` / `model_selections`（均无 `kb_` 前缀），对话与 Embedding 的运行时配置统一由「选择项 → 模型配置 → 供应商」解析；**未配置时不再回退 `.env`**（2026-12-01 调整），客服保持不可用并在后台提示「模型未配置」。设计决策见 `docs/智能客服/模型配置平台化决策记录.md`。以下接口**全部需管理员** + `{code, message, data}` 包络 + 字段 camelCase；主密钥首次启动自动生成（数据目录 `model_master_key.txt`，0600）；**路由无条件注册**，主密钥不可用只影响需要加解密的接口（保存 apiKey / 解密已有 key 返回 503 + 明确原因），不会出现整组 404。
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
@@ -238,10 +240,10 @@ data: [DONE]                 ← 一定发（try/finally 保证）
 
 - `ProviderOut`：`{id, name, type, baseUrl, hasApiKey, extraBody, remark, createTime, updateTime}`。`type` 为 `chat`\|`embed`；`hasApiKey` 为布尔（是否已存 API Key），**响应中只有该布尔，绝无 `apiKey` 明文**；`extraBody` 为厂商私有参数对象（原样 merge 进上游请求体）。
 - `ConfigOut`：`{id, providerId, providerName, type, model, displayName, param, createTime, updateTime}`。`type` 由关联供应商的 `chat`\|`embed` 推导（`model_configs` 本身无 `scene` / 用途字段）；`param` 按 `type` 解释——chat 为 `{contextWindow, maxOutputTokens, reasoningEffort, extraBody}`，embed 为 `{dimension}`；**不含任何密钥字段**。
-- `SelectionsOut`：`{chatModelConfigId, embedModelConfigId, chatModelConfig, embedModelConfig, chatDefault, embedDefault, embedPendingRebuild}`。两个 `*ModelConfigId` 为 `null` 表示该项未选择、回退 `.env`（`KB_CHAT_*` / `KB_EMBED_*`）；`chatDefault` / `embedDefault` 给出 `.env` 口径的模型 / 地址 / 维度供后台展示；`embedPendingRebuild=true` 表示嵌入模型或维度已变更、待全量重建（重建归 FLPR-22）。
+- `SelectionsOut`：`{chatModelConfigId, embedModelConfigId, chatModelConfig, embedModelConfig, chatDefault, embedDefault, chatConfigured, embedConfigured, embedPendingRebuild}`。两个 `*ModelConfigId` 为 `null` 表示该项未选择（客服不可用，**不再回退 `.env`**）；`chatDefault` / `embedDefault` 仅保留 `.env` 口径的模型 / 地址 / 维度供后台展示；`chatConfigured` / `embedConfigured` 供前端显示「模型未配置」警告；`embedPendingRebuild=true` 表示嵌入模型或维度已变更、待全量重建（重建归 FLPR-22）。
 
-- **密钥存储**：`api_key` 以 AES-256-GCM 落库，密文格式 `v1:<base64 nonce(12B)>:<base64 ciphertext+tag>`，AAD 固定为 `provider:<id>`（密文与供应商行绑定，挪到别的行无法解密）；主密钥来自环境变量 `MODEL_SECRET_KEY`（base64 32 字节），**不入库、不进代码仓库、不出现在响应 / 日志 / 异常堆栈**。依赖 `cryptography>=43`（`backend/requirements.txt`）。编辑供应商时 `apiKey` 留空即保留原密文（不会清空，也不会覆盖）。
-- **生效解析**：`kb_llm` / `kb_ingest` / `kb_index` / `kb_retrieve` 每次按需解析——选择项 → `model_configs.param` + 供应商 `base_url` / `api_key`（仅内存中解密）。对话客户端按 `(effort, model, provider, params)` 缓存，**下轮对话即切到新模型，无需重启服务**；选择项为空或配置缺失时回落 `.env`，行为与未上线本功能时完全一致。
+- **密钥存储**：`api_key` 以 AES-256-GCM 落库，密文格式 `v1:<base64 nonce(12B)>:<base64 ciphertext+tag>`，AAD 固定为 `provider:<id>`（密文与供应商行绑定，挪到别的行无法解密）；主密钥优先取环境变量 / `.env`（base64 编码的 32 字节，显式配置即以此为准），未配置时首次启动自动生成并持久化到数据目录 `model_master_key.txt`（0600，与 SQLite 同卷，随数据卷备份），**不入库、不进代码仓库、不出现在响应 / 日志 / 异常堆栈**；丢失该文件（或换掉环境变量）将导致已存 api_key 无法解密（需重新录入）。依赖 `cryptography>=43`（`backend/requirements.txt`）。编辑供应商时 `apiKey` 留空即保留原密文（不会清空，也不会覆盖）。
+- **生效解析**：`kb_llm` / `kb_ingest` / `kb_index` / `kb_retrieve` 每次按需解析——选择项 → `model_configs.param` + 供应商 `base_url` / `api_key`（仅内存中解密）。对话客户端按 `(effort, model, provider, params)` 缓存，**下轮对话即切到新模型，无需重启服务**；选择项为空或配置缺失时按「未配置」处理（客服不可用），不再回落 `.env`。
 - **Embedding 选择变更**：写 `kb_settings.embed_model` / `embed_dim`，置 `kb_settings.embed_pending_rebuild=1` 并 bump `kb_settings.index_version`；`GET /api/kb/admin/stats` 暴露 `embedPendingRebuild` 与生效的 embed 模型 / 维度。**重建流程不在本功能内**（见 FLPR-22 / `TODO.md`）。
 
 ## 员工名片

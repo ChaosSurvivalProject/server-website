@@ -90,15 +90,21 @@ app.include_router(faction_beta_router, prefix="/api")
 # 知识库 / 智能客服（/api/kb/info、/api/kb/chat SSE、/api/kb/admin/*）
 app.include_router(kb_module.router, prefix="/api")
 
-# 平台级模型配置（FLPR-85，与 /api/kb/* 平级）。MODEL_SECRET_KEY 缺失或非法时
-# 不注册整组路由，知识库继续回落 .env 默认能力（零回归），并写出告警日志。
-if secret_crypto.available():
-    from .ai_models import router as ai_models_router
+# 平台级模型配置（FLPR-85，与 /api/kb/* 平级）。
+# 2026-12-06 起**无条件注册**：主密钥不可用是运行时能力问题，不应表现为「路由不存在」——
+# 否则后台只能看到 404，无法区分是接口没上、还是密钥/权限问题。主密钥首次启动会自动
+# 生成到数据目录 model_master_key.txt；万一不可用，读接口照常可用，涉及加解密的写/测
+# 接口返回 503 + 明确原因（见 ai_models.py），启动时另打 ERROR 日志提示。
+from .ai_models import router as ai_models_router
 
-    app.include_router(ai_models_router, prefix="/api")
+app.include_router(ai_models_router, prefix="/api")
+if secret_crypto.available():
     logger.info("平台模型管理接口 /api/models/* 已注册")
 else:
-    logger.warning("MODEL_SECRET_KEY 未配置或非法：/api/models/* 未注册，客服回落 .env 默认配置")
+    logger.error(
+        "平台模型主密钥不可用：/api/models/* 仍已注册，但保存 api_key / 解密已有 key 会失败"
+        "（检查环境变量是否合法，或数据目录 model_master_key.txt 的读写权限）"
+    )
 
 # 知识库 SSR 展示（/wiki/*、/wiki/sitemap.xml；非 /api 前缀，完整 HTML 非 SPA）
 app.include_router(kb_view_module.router)
