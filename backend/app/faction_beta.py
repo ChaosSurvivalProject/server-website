@@ -32,7 +32,7 @@ logger = logging.getLogger("uvicorn.error")
 
 # ── 申请表选项（后端为唯一权威，前端选项需与此保持一致） ─────────
 # 阵营命名来自 chaos 设定文档《阵营设定_黎明誓约与暮夜同盟》
-FACTION_OPTIONS = ["黎明誓约", "暮夜同盟", "暂不选择"]
+FACTION_OPTIONS = ["黎明誓约", "暮夜同盟", "观战席", "暂不选择"]
 EXPERIENCE_OPTIONS = ["萌新", "有一定经验", "身经百战"]
 WEEKLY_HOURS_OPTIONS = ["5 小时以内", "5-15 小时", "15 小时以上"]
 
