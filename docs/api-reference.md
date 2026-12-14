@@ -102,8 +102,9 @@
 | GET | `/api/site-config/admin` | 管理员：后台表单回显（全部键 + 字段定义）（**需管理员**） |
 | PUT | `/api/site-config/admin` | 管理员：整包保存 `{settings: {键: 值}}`（**需管理员**） |
 
-- 存储在 SQLite `site_settings` KV 表；键集合由 `backend/app/site_config.py` 的 `FIELD_DEFS` 定义（site.* / banner.* / hero.* / video.* / faction.* / forum.* / footer.* 七个分区），不做自由键。
-- 公开响应按分区分组（`banner.enabled` / `faction.enabled` / `footer.enabled` 为布尔，其余为字符串）；**DB 无该键时回默认值**，前端另有内置默认值兜底（`Home.vue` 的 `HOME_DEFAULT_CONFIG`、`App.vue` 的 `FOOTER_DEFAULT_CONFIG`、`utils/siteBranding.js`），接口失败不开天窗。
+- 存储在 SQLite `site_settings` KV 表；键集合由 `backend/app/site_config.py` 的 `FIELD_DEFS` 定义（site.* / festival.* / banner.* / hero.* / video.* / faction.* / forum.* / footer.* 八个分区），不做自由键。
+- 公开响应按分区分组（`banner.enabled` / `faction.enabled` / `footer.enabled` / `festival.christmasEnabled` / `festival.christmasSnow` 为布尔，其余为字符串）；**DB 无该键时回默认值**，前端另有内置默认值兜底（`Home.vue` 的 `HOME_DEFAULT_CONFIG`、`App.vue` 的 `FOOTER_DEFAULT_CONFIG`、`utils/siteBranding.js`、`utils/festival.js`），接口失败不开天窗。
+- `festival` 分区（`festival.christmasEnabled` / `festival.christmasSnow` / `festival.christmasGreeting`）为节日主题：`App.vue` 启动时读取并写入 `utils/festival.js` 的全局响应式状态，总开关写 `<html data-festival="christmas">` 启用 `assets/styles/christmas.css` 配色皮肤，飘雪画布与悬浮祝福牌由 `components/ChristmasEffects.vue` 渲染；关闭后前端不渲染任何节日 DOM / 画布。
 - `site` 分区（`site.title` / `site.name` / `site.logo`）为全站品牌：`App.vue` 启动时读取并写入 `utils/siteBranding.js` 的全局响应式状态，`site.title` 作为浏览器标签页标题，`site.name` / `site.logo` 用于顶部导航栏与登录/注册页；`site.logo` 置空回退打包内默认图。
 - 富文本字段（`hero.title` / `hero.subtitle` / `hero.description`）支持 `[[绿色]]` `{{紫色}}` 高亮标记，后端校验成对闭合，前端 `frontend/src/utils/highlight.js` 解析成 span（不走 v-html）。
 - 图片字段存 `/api/announcement/uploads/...` 相对 URL（复用公告上传接口）；置空则前端回退打包内默认图。

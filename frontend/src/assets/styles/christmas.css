@@ -1,0 +1,140 @@
+/* ══════════════════════════════════════════════════════════════════
+   圣诞节主题皮肤（全局，仅 <html data-festival="christmas"> 时生效）
+   ──────────────────────────────────────────────────────────────────
+   开关来源：后台「网站配置 - 节日主题 - 圣诞节主题开关」（site_settings 的
+   festival.christmasEnabled）。data-festival 由 src/utils/festival.js 写入。
+
+   适配约定（项目全局规约）：
+   - 浅色 / 深色两套都要成立：节日令牌 --xmas-* 在 [data-theme='dark'] 下单独给值，
+     导航栏强制白字（深色主题的 --text-on-brand 是深色，放在红绿渐变上不可读）。
+   - 不覆盖用户的 --brand-* 自定义主题色：节日皮肤只做「叠加装饰」（导航栏渐变、
+     金色彩灯、卡片描边、页脚、页面角落氛围光），不抢主题引擎的调色权。
+   - 选择器统一加 html[data-festival='christmas'] 前缀，特异性高于组件 scoped 样式
+     （组件 scoped 规则形如 nav[data-v-xxx]，同权重时后加载的组件样式会赢）。
+   - 动效在 prefers-reduced-motion: reduce 下由 style.css 的全局规则压停。
+   ══════════════════════════════════════════════════════════════════ */
+
+html[data-festival='christmas'] {
+  --xmas-red: #b31217;
+  --xmas-red-deep: #7f0d10;
+  --xmas-green: #14532d;
+  --xmas-green-deep: #0b2e18;
+  --xmas-gold: #f6c453;
+  --xmas-gold-soft: #ffe3a3;
+}
+
+html[data-festival='christmas'][data-theme='dark'] {
+  --xmas-red: #d43a3f;
+  --xmas-red-deep: #8e1b1b;
+  --xmas-green: #1f6b3a;
+  --xmas-green-deep: #103a22;
+  --xmas-gold: #ffd166;
+  --xmas-gold-soft: #ffe9b8;
+}
+
+/* ── 页面氛围光：左上红、右上绿，压在原有背景图之上（不改动背景图本身） ── */
+html[data-festival='christmas'] body {
+  background-image:
+    radial-gradient(
+      ellipse 62% 42% at 0% 0%,
+      color-mix(in srgb, var(--xmas-red) 22%, transparent),
+      transparent 72%
+    ),
+    radial-gradient(
+      ellipse 62% 42% at 100% 0%,
+      color-mix(in srgb, var(--xmas-green) 26%, transparent),
+      transparent 72%
+    ),
+    var(--bg-image);
+}
+
+/* ── 顶部导航：红绿渐变 + 白字 + 下沿金色彩灯串 ── */
+html[data-festival='christmas'] #app > nav {
+  --text-on-brand: #ffffff;
+  background-color: var(--xmas-red-deep);
+  background-image: linear-gradient(
+    105deg,
+    var(--xmas-red-deep) 0%,
+    var(--xmas-red) 26%,
+    var(--xmas-green) 74%,
+    var(--xmas-green-deep) 100%
+  );
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.18);
+}
+
+/* 彩灯：一条深绿电线 + 两色灯泡交替 + 呼吸闪烁，挂在导航栏下沿 */
+html[data-festival='christmas'] #app > nav::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -9px;
+  height: 12px;
+  pointer-events: none;
+  background-image:
+    linear-gradient(to bottom, rgba(7, 31, 16, 0.9) 0 2px, transparent 2px),
+    radial-gradient(circle at 6px 5px, var(--xmas-gold) 0 3.4px, transparent 3.8px),
+    radial-gradient(circle at 19px 5px, #ff6b6b 0 3.4px, transparent 3.8px);
+  background-size: 26px 12px;
+  background-repeat: repeat-x;
+  filter: drop-shadow(0 0 4px color-mix(in srgb, var(--xmas-gold) 70%, transparent));
+  animation: xmas-garland-twinkle 1.8s ease-in-out infinite;
+}
+
+@keyframes xmas-garland-twinkle {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+/* ── 像素卡片：描边转深绿，外圈加一层极淡金边（不改变尺寸与阴影偏移） ── */
+html[data-festival='christmas'] .pixel-border {
+  border-color: color-mix(in srgb, var(--xmas-green) 78%, var(--border));
+  box-shadow:
+    4px 4px 0 0 color-mix(in srgb, var(--xmas-green) 78%, var(--border)),
+    0 0 0 1px color-mix(in srgb, var(--xmas-gold) 34%, transparent);
+}
+
+/* ── 首页首屏：红绿氛围光叠在白色主视觉上（内容 z-index:1，不受影响） ── */
+html[data-festival='christmas'] #home-hero::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-image:
+    radial-gradient(
+      ellipse 42% 52% at 0% 100%,
+      color-mix(in srgb, var(--xmas-red) 10%, transparent),
+      transparent 70%
+    ),
+    radial-gradient(
+      ellipse 42% 52% at 100% 0%,
+      color-mix(in srgb, var(--xmas-green) 13%, transparent),
+      transparent 70%
+    );
+}
+
+/* ── 页脚：深绿底 + 金色顶线 ── */
+html[data-festival='christmas'] footer {
+  background-color: var(--xmas-green-deep);
+  background-image: linear-gradient(180deg, var(--xmas-green-deep), #071f10);
+  border-top-color: var(--xmas-gold);
+  color: #e9f5ec;
+}
+
+html[data-festival='christmas'] .footer-nav-title {
+  color: var(--xmas-gold-soft);
+}
+
+/* ── 移动端：彩灯串收窄，避免高密度闪烁干扰 ── */
+@media (max-width: 480px) {
+  html[data-festival='christmas'] #app > nav::after {
+    background-size: 22px 12px;
+    filter: drop-shadow(0 0 3px color-mix(in srgb, var(--xmas-gold) 60%, transparent));
+  }
+}

@@ -31,6 +31,11 @@ const SECTIONS: Array<{ prefix: string; title: string; tip?: string }> = [
     tip: "全站品牌信息：网站标题=浏览器标签页标题；网站名称与 Logo 用于顶部导航栏、登录/注册页；Logo 未上传时使用内置默认图"
   },
   {
+    prefix: "festival",
+    title: "节日主题",
+    tip: "圣诞节：开启后全站切换节日配色（导航栏红绿渐变、金色彩灯、页脚与卡片描边）并加载飘雪特效；关闭后前台刷新即恢复日常样式。祝福语为空时隐藏底部悬浮祝福牌"
+  },
+  {
     prefix: "banner",
     title: "顶部横幅",
     tip: "首页内容区最上方的常驻提示条；开关关闭后整条隐藏"

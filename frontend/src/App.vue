@@ -48,6 +48,9 @@
     </footer>
     <!-- 返回顶部按钮 -->
     <BackToTop />
+    <!-- 圣诞节特效层（飘雪画布 / 悬浮祝福牌）：总开关由后台网站配置 festival.* 控制，
+         关闭时组件内部不渲染任何 DOM；配色皮肤见 assets/styles/christmas.css -->
+    <ChristmasEffects />
     <!-- 智能客服悬浮组件（VITE_CHAT_WIDGET_ENABLED 控制前端开关，后端 /kb/info enabled 为二级开关） -->
     <ChatWidget v-if="chatWidgetEnabled" />
     <!-- 社区轻提示容器（站内信 / 关注 / 打赏等占位功能统一用它提示"功能开发中"） -->
@@ -59,11 +62,13 @@
 import NavBar from "./components/NavBar.vue";
 import BackToTop from "./components/BackToTop.vue";
 import ChatWidget from "./components/ChatWidget.vue";
+import ChristmasEffects from "./components/ChristmasEffects.vue";
 import ForumToast from "./components/forum/ForumToast.vue";
 import fastRunLogo from "./assets/images/download/logo-white.png";
 import { authAPI, siteConfigAPI } from "./api/api.js";
 import { getToken, setAuth } from "./utils/auth.js";
 import { applySiteBranding } from "./utils/siteBranding.js";
+import { applyFestivalConfig } from "./utils/festival.js";
 import { useSeoHead } from "./utils/seoHead.js";
 import McConfig from "./config/mc-config.js";
 
@@ -98,6 +103,7 @@ export default {
     NavBar,
     BackToTop,
     ChatWidget,
+    ChristmasEffects,
     ForumToast,
   },
   data() {
@@ -145,7 +151,11 @@ export default {
     // siteBranding（NavBar / AuthView 绑定响应）；失败保持内置默认值，不打扰用户
     siteConfigAPI
       .getConfig()
-      .then((data) => applySiteBranding(data && data.site))
+      .then((data) => {
+        applySiteBranding(data && data.site);
+        // 节日主题（圣诞节）开关：总开关/飘雪/祝福语一次应用，全站生效
+        applyFestivalConfig(data && data.festival);
+      })
       .catch(() => {});
     // 恢复登录态：本地存有 token 时向后端校验并刷新用户信息，
     // token 已失效则由 axios 拦截器统一清除并跳转登录页
