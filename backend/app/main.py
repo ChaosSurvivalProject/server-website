@@ -35,6 +35,7 @@ from . import staff as staff_module
 from . import forum as forum_module
 from . import messages as messages_module
 from . import resource_center as resource_center_module
+from . import faction_stats as faction_stats_module
 from .auth import bootstrap
 from .auth.deps import require_admin
 from .auth.router import router as auth_router
@@ -126,6 +127,9 @@ app.include_router(resource_center_module.download_router)
 
 # 站点配置（系统管理-网站配置；首页个性化元素可配置化，/api/site-config 公开 + 管理端）
 app.include_router(site_config_router, prefix="/api")
+
+# 阵营战绩统计（/api/faction-stats/*）
+app.include_router(faction_stats_module.router, prefix="/api")
 
 
 # 通用图片上传（管理员）：资源图标/封面、员工头像、论坛 Banner/封面等后台模块共用。
