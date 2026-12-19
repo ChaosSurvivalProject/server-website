@@ -614,6 +614,43 @@ def migrate_forum_article_recycle_columns() -> None:
         logger.warning("forum_articles 表回收站三列迁移检查失败: %s", e)
 
 
+_shop_product_images_migrated = False
+
+
+def migrate_shop_product_images_columns() -> None:
+    """shop_products 补 cover_url / images_json 两列（商城商品图片，幂等）。
+
+    存量行经 ALTER 的 DEFAULT 自动归为「无封面 / 无多图」，前后台展示行为不变；
+    新库 create_all 已含这两列，直接跳过。迁移失败只记 warning 不阻断启动。
+    """
+    global _shop_product_images_migrated
+    if _shop_product_images_migrated:
+        return
+    try:
+        import sqlite3
+
+        con = sqlite3.connect(str(DB_FILE))
+        try:
+            col_names = [row[1] for row in con.execute("PRAGMA table_info('shop_products')")]
+            if "cover_url" not in col_names:
+                con.execute(
+                    "ALTER TABLE shop_products ADD COLUMN cover_url VARCHAR(512) "
+                    "NOT NULL DEFAULT ''"
+                )
+            if "images_json" not in col_names:
+                con.execute(
+                    "ALTER TABLE shop_products ADD COLUMN images_json TEXT "
+                    "NOT NULL DEFAULT '[]'"
+                )
+            con.commit()
+            logger.info("已为 shop_products 补 cover_url / images_json 列（商品图片）")
+        finally:
+            con.close()
+        _shop_product_images_migrated = True
+    except Exception as e:
+        logger.warning("shop_products 商品图片列迁移失败: %s", e)
+
+
 class FactionBetaApplication(Base):
     """阵营对战玩法内测资格申请。
 
@@ -1630,6 +1667,8 @@ async def init_db():
     migrate_kb_document_upload_columns()
     # 知识库文档树（FLPR-71，幂等；存量行 node_id 留空由迁移脚本回填）
     migrate_kb_document_node_columns()
+    # 商城：商品封面 / 详情多图列（幂等；存量行默认无图）
+    migrate_shop_product_images_columns()
     # 站内信：announcements 表迁移到 messages 表（仅对存量库执行，新库跳过）
     await migrate_announcements_to_messages()
 
@@ -1898,6 +1937,14 @@ class ShopProduct(Base):
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     category: Mapped[str] = mapped_column(String(50), nullable=False, default="", server_default="")
     description: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    # 封面与详情多图：URL 走通用上传接口 /api/announcement/upload/image 的相对路径；
+    # images_json 存 JSON 数组文本（对外 JSON 为 camelCase 的 images 数组）
+    cover_url: Mapped[str] = mapped_column(
+        String(512), nullable=False, default="", server_default=""
+    )
+    images_json: Mapped[str] = mapped_column(
+        Text, nullable=False, default="[]", server_default="[]"
+    )
     price_cents: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")  # 金额（分）
     is_published: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")  # 0=下架 1=上架
     sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")

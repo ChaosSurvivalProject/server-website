@@ -1,8 +1,14 @@
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { Search, Refresh, UploadFilled } from "@element-plus/icons-vue";
-import { getCdkList, importCdk, voidCdk, getProducts } from "@/api/shop";
+import { Search, Refresh, UploadFilled, Download } from "@element-plus/icons-vue";
+import {
+  getCdkList,
+  importCdk,
+  downloadCdkTemplate,
+  voidCdk,
+  getProducts
+} from "@/api/shop";
 import type {
   CdkItem,
   CdkStatus,
@@ -107,6 +113,27 @@ const importReport = ref<ImportLog | null>(null);
 
 /** el-upload 的 :on-change 首参是 UploadFile 对象：原生 File 在 .raw，不是 .file，
  * 也不是 input event。这里必须取 raw 判空后 append，否则会把字符串 "undefined" 传给后端 422。 */
+/** 下载导入模板：后端返回 CSV Blob，前端用临时 <a download> 触发浏览器保存 */
+const downloadingTemplate = ref(false);
+const handleDownloadTemplate = async () => {
+  downloadingTemplate.value = true;
+  try {
+    const blob = await downloadCdkTemplate();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "cdk-import-template.csv";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch (e: any) {
+    ElMessage.error(e.message || "下载导入模板失败");
+  } finally {
+    downloadingTemplate.value = false;
+  }
+};
+
 const onImportChange = async (file: { raw?: File }) => {
   const raw = (file as any)?.raw;
   if (!raw) {
@@ -217,7 +244,7 @@ onMounted(() => {
       <template #header>
         <div class="card-header">
           <span class="card-title">导入 CDK</span>
-          <span class="card-hint">支持 CSV（表头 code，可选 expires_at / batch_no / remark）或每行一个码的 UTF-8 文本，≤5MB</span>
+          <span class="card-hint">支持 CSV（表头 code，可选 expires_at / batch_no / remark）或每行一个码的 UTF-8 文本，≤5MB；可先下载模板，导入前请删除示例行</span>
         </div>
       </template>
       <div class="import-row">
@@ -244,6 +271,11 @@ onMounted(() => {
         >
           <el-button type="primary" :icon="UploadFilled" :loading="uploading">选择文件并导入</el-button>
         </el-upload>
+        <el-button
+          :icon="Download"
+          :loading="downloadingTemplate"
+          @click="handleDownloadTemplate"
+        >下载导入模板</el-button>
       </div>
       <el-alert v-if="importReport" type="success" :closable="true" class="import-report" @close="importReport = null">
         <template #title>

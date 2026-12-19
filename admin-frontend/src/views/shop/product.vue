@@ -5,7 +5,8 @@ import { Refresh, Search } from "@element-plus/icons-vue";
 import {
   getProducts,
   createProduct,
-  updateProduct
+  updateProduct,
+  uploadShopImage
 } from "@/api/shop";
 import type { Product, ProductInput, ProductPageResult } from "@/api/shop";
 
@@ -72,6 +73,8 @@ const form = reactive({
   name: "",
   category: "",
   description: "",
+  coverUrl: "",
+  images: [] as string[],
   price: 0 as number,
   isPublished: 0 as 0 | 1,
   sortOrder: 0
@@ -97,6 +100,8 @@ const resetForm = () => {
   form.name = "";
   form.category = "";
   form.description = "";
+  form.coverUrl = "";
+  form.images = [];
   form.price = 0;
   form.isPublished = 0;
   form.sortOrder = 0;
@@ -113,10 +118,58 @@ const openEdit = (row: Product) => {
   form.name = row.name;
   form.category = row.category || "";
   form.description = row.description || "";
+  form.coverUrl = row.coverUrl || "";
+  form.images = [...(row.images || [])];
   form.price = Number(row.price) || 0;
   form.isPublished = row.isPublished === 1 ? 1 : 0;
   form.sortOrder = row.sortOrder || 0;
   dialogVisible.value = true;
+};
+
+// ── 图片上传（el-upload 的 on-change 首参是 UploadFile，原生 File 在 .raw，不是 .file）──
+const coverUploading = ref(false);
+const imagesUploading = ref(false);
+
+const onCoverChange = async (file: { raw?: File }) => {
+  const raw = (file as any)?.raw;
+  if (!raw) {
+    ElMessage.warning("未读取到文件，请重新选择");
+    return;
+  }
+  coverUploading.value = true;
+  try {
+    form.coverUrl = await uploadShopImage(raw);
+    ElMessage.success("封面已上传");
+  } catch (e: any) {
+    ElMessage.error(e.message || "封面上传失败");
+  } finally {
+    coverUploading.value = false;
+  }
+};
+
+const onImagesChange = async (file: { raw?: File }) => {
+  const raw = (file as any)?.raw;
+  if (!raw) {
+    ElMessage.warning("未读取到文件，请重新选择");
+    return;
+  }
+  if (form.images.length >= 20) {
+    ElMessage.warning("详情图最多 20 张");
+    return;
+  }
+  imagesUploading.value = true;
+  try {
+    form.images.push(await uploadShopImage(raw));
+    ElMessage.success("图片已上传");
+  } catch (e: any) {
+    ElMessage.error(e.message || "图片上传失败");
+  } finally {
+    imagesUploading.value = false;
+  }
+};
+
+const removeImage = (index: number) => {
+  form.images.splice(index, 1);
 };
 
 const submit = async () => {
@@ -128,6 +181,8 @@ const submit = async () => {
     name: form.name.trim(),
     category: form.category.trim(),
     description: form.description.trim(),
+    coverUrl: form.coverUrl,
+    images: form.images,
     price: Number(form.price).toFixed(2),
     isPublished: form.isPublished,
     sortOrder: form.sortOrder
@@ -204,6 +259,12 @@ onMounted(() => {
     <div class="table-wrap">
       <el-table v-loading="loading" :data="tableData" border stripe style="width: 100%">
         <el-table-column prop="id" label="ID" width="70" />
+        <el-table-column label="封面" width="80">
+          <template #default="{ row }">
+            <img v-if="row.coverUrl" :src="row.coverUrl" alt="封面" class="table-cover" />
+            <span v-else>-</span>
+          </template>
+        </el-table-column>
         <el-table-column prop="name" label="商品名称" min-width="150" show-overflow-tooltip />
         <el-table-column prop="category" label="分类" width="110" show-overflow-tooltip />
         <el-table-column prop="description" label="描述" min-width="180" show-overflow-tooltip />
@@ -276,6 +337,37 @@ onMounted(() => {
             placeholder="商品简要描述"
           />
         </el-form-item>
+        <el-form-item label="封面图">
+          <div class="image-upload-row">
+            <el-upload
+              :auto-upload="false"
+              :show-file-list="false"
+              accept="image/jpeg,image/png,image/webp,image/gif"
+              :on-change="onCoverChange"
+            >
+              <el-button size="small" :loading="coverUploading">上传封面</el-button>
+            </el-upload>
+            <img v-if="form.coverUrl" :src="form.coverUrl" alt="封面预览" class="cover-preview" />
+            <el-button v-if="form.coverUrl" size="small" type="danger" plain @click="form.coverUrl = ''">移除</el-button>
+          </div>
+        </el-form-item>
+        <el-form-item label="详情图">
+          <el-upload
+            :auto-upload="false"
+            :show-file-list="false"
+            accept="image/jpeg,image/png,image/webp,image/gif"
+            :on-change="onImagesChange"
+          >
+            <el-button size="small" :loading="imagesUploading">添加图片</el-button>
+          </el-upload>
+          <div class="form-tip">最多 20 张，单张 ≤5MB；按添加顺序在商品详情页展示</div>
+          <div v-if="form.images.length" class="image-list">
+            <div v-for="(img, i) in form.images" :key="i" class="image-item">
+              <img :src="img" :alt="`详情图 ${i + 1}`" />
+              <el-button size="small" type="danger" plain @click="removeImage(i)">删除</el-button>
+            </div>
+          </div>
+        </el-form-item>
         <el-form-item label="价格（元）" prop="price">
           <el-input-number v-model="form.price" :precision="2" :min="0" :step="1" style="width: 100%" />
         </el-form-item>
@@ -317,6 +409,53 @@ onMounted(() => {
 .price-text {
   font-weight: 600;
   color: var(--el-text-color-primary);
+}
+.table-cover {
+  width: 52px;
+  height: 52px;
+  object-fit: cover;
+  border-radius: 6px;
+  display: block;
+  border: 1px solid var(--el-border-color-lighter);
+}
+.image-upload-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.cover-preview {
+  width: 72px;
+  height: 72px;
+  object-fit: cover;
+  border-radius: 6px;
+  border: 1px solid var(--el-border-color-lighter);
+}
+.form-tip {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+.image-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.image-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 6px;
+}
+.image-item img {
+  width: 72px;
+  height: 72px;
+  object-fit: cover;
+  border-radius: 4px;
 }
 .pagination {
   margin-top: 16px;

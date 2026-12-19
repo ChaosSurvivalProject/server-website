@@ -622,6 +622,14 @@ export const shopAPI = {
    */
   getOrder: (outTradeNo) =>
     axiosInstance.get(`/api/shop/orders/${encodeURIComponent(outTradeNo)}`),
+
+  /**
+   * 待支付订单重新发起支付（需登录且仅本人）
+   * @param {string} outTradeNo
+   * @returns {Promise} - data: {order: Order, payForm: {action, method, fields}}
+   */
+  repayOrder: (outTradeNo) =>
+    axiosInstance.post(`/api/shop/orders/${encodeURIComponent(outTradeNo)}/repay`),
 };
 
 // 导出所有API

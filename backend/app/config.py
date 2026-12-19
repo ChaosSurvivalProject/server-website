@@ -276,6 +276,7 @@ class PayConfig:
     submit_url: str
     sign_algorithm: str
     cdk_low_stock_threshold: int
+    order_timeout_minutes: int
 
 
 PAY = PayConfig(
@@ -287,4 +288,6 @@ PAY = PayConfig(
     submit_url=_env_str("PAY_SUBMIT_URL", "https://pay.fastrun.com.cn/api/pay/submit"),
     sign_algorithm=_env_str("PAY_SIGN_ALGORITHM", "RSA2").upper(),
     cdk_low_stock_threshold=_env_int("PAY_CDK_LOW_STOCK_THRESHOLD", 10),
+    # 待支付订单超时关闭（分钟）：缺省 30，0 或负数表示不关闭
+    order_timeout_minutes=_env_int("PAY_ORDER_TIMEOUT_MINUTES", 30),
 )

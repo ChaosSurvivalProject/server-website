@@ -80,47 +80,6 @@ export default [
           showLink: true
         }
       },
-      // 商城 MVP（PRD AR-01~AR-04）：挂到「内容运营」模块，不新增一级菜单
-      {
-        path: "/shop/product/list",
-        name: "ShopProductList",
-        component: () => import("@/views/shop/product.vue"),
-        meta: {
-          title: "商品管理",
-          icon: "ep/goods",
-          showLink: true
-        }
-      },
-      {
-        path: "/shop/order/list",
-        name: "ShopOrderList",
-        component: () => import("@/views/shop/order.vue"),
-        meta: {
-          title: "订单管理",
-          icon: "ep/order",
-          showLink: true
-        }
-      },
-      {
-        path: "/shop/cdk/list",
-        name: "ShopCdkList",
-        component: () => import("@/views/shop/cdk.vue"),
-        meta: {
-          title: "CDK库存",
-          icon: "ep/ticket",
-          showLink: true
-        }
-      },
-      {
-        path: "/shop/log/list",
-        name: "ShopLogList",
-        component: () => import("@/views/shop/logs.vue"),
-        meta: {
-          title: "日志查询",
-          icon: "ep/document",
-          showLink: true
-        }
-      }
     ]
   },
   // ── 社区（论坛）模块（PRD §3.2） ──
@@ -392,6 +351,60 @@ export default [
         component: () => import("@/views/site/config.vue"),
         meta: {
           title: "网站配置",
+          icon: "ep/document",
+          showLink: true
+        }
+      }
+    ]
+  },
+  // ── 商城管理（商城 MVP，PRD AR-01~AR-04） ──
+  {
+    path: "/shop-admin",
+    name: "ShopGroup",
+    redirect: "/shop/product/list",
+    meta: {
+      title: "商城管理",
+      icon: "ep/shopping-cart",
+      rank: 8,
+      showLink: true
+    },
+    children: [
+      {
+        path: "/shop/product/list",
+        name: "ShopProductList",
+        component: () => import("@/views/shop/product.vue"),
+        meta: {
+          title: "商品管理",
+          icon: "ep/goods",
+          showLink: true
+        }
+      },
+      {
+        path: "/shop/order/list",
+        name: "ShopOrderList",
+        component: () => import("@/views/shop/order.vue"),
+        meta: {
+          title: "订单管理",
+          icon: "ep/order",
+          showLink: true
+        }
+      },
+      {
+        path: "/shop/cdk/list",
+        name: "ShopCdkList",
+        component: () => import("@/views/shop/cdk.vue"),
+        meta: {
+          title: "CDK库存",
+          icon: "ep/ticket",
+          showLink: true
+        }
+      },
+      {
+        path: "/shop/log/list",
+        name: "ShopLogList",
+        component: () => import("@/views/shop/logs.vue"),
+        meta: {
+          title: "日志查询",
           icon: "ep/document",
           showLink: true
         }

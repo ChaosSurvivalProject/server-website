@@ -23,15 +23,15 @@ import json
 import logging
 import secrets
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Any, Optional
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import PlainTextResponse, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import func, select, text
+from sqlalchemy import func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .auth.deps import get_current_user, require_admin
@@ -74,6 +74,9 @@ STATUS_LABELS = {
 
 # 可被支付通知 / 手动补发推进的状态（终态一律拒绝，保证幂等）
 _ASSIGNABLE_STATUSES = (STATUS_PENDING_PAYMENT, STATUS_PAID_PENDING_ASSIGN, STATUS_PENDING_RESTOCK)
+# 超时关闭的订单若收到合法通知（用户可能在关闭前已付款、通知延迟到达），
+# 仍允许恢复并发货——钱已到账，不能因超时关闭而丢单；由支付通知路径单独处理。
+_CLAIMABLE_STATUSES = (*_ASSIGNABLE_STATUSES, STATUS_CANCELLED)
 
 CDK_AVAILABLE = "available"
 CDK_ALLOCATED = "allocated"
@@ -131,8 +134,46 @@ def _new_out_trade_no() -> str:
     )
 
 
+def _load_product_images(raw: Optional[str]) -> list[str]:
+    """详情图 JSON 文本 → URL 数组；脏数据降级为空数组，不让商品接口 500。"""
+    if not raw:
+        return []
+    try:
+        value = json.loads(raw)
+        if isinstance(value, list):
+            return [str(item) for item in value if isinstance(item, str) and item][:20]
+    except (ValueError, TypeError):
+        pass
+    return []
+
+
 def _ok(data: Any = None, message: str = "success") -> dict:
     return {"code": 0, "message": message, "data": data}
+
+
+async def _close_expired_orders(db: AsyncSession, user_id: Optional[int] = None) -> int:
+    """超时关闭未支付订单（默认 30 分钟，PAY_ORDER_TIMEOUT_MINUTES 可配）。
+
+    判定权威是 created_at（北京时间 ISO 字符串可直接字典序比较）；条件 UPDATE
+    只动 pending_payment，重复执行幂等。返回本次关闭条数。
+    """
+    minutes = PAY.order_timeout_minutes
+    if minutes <= 0:
+        return 0
+    cutoff = (datetime.now(_TZ) - timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%S")
+    stmt = (
+        update(ShopOrder)
+        .where(
+            ShopOrder.status == STATUS_PENDING_PAYMENT,
+            ShopOrder.created_at < cutoff,
+        )
+        .values(status=STATUS_CANCELLED, updated_at=_now_iso())
+    )
+    if user_id is not None:
+        stmt = stmt.where(ShopOrder.user_id == user_id)
+    result = await db.execute(stmt)
+    await db.commit()
+    return result.rowcount or 0
 
 
 # ── 审计日志 ────────────────────────────────────────────────────────
@@ -164,6 +205,8 @@ def _dump_product(p: ShopProduct, available_count: Optional[int] = None) -> dict
         "name": p.name,
         "category": p.category,
         "description": p.description,
+        "coverUrl": p.cover_url or "",
+        "images": _load_product_images(p.images_json),
         "price": _cents_to_yuan(p.price_cents),
         "priceCents": p.price_cents,
         "isPublished": p.is_published,
@@ -185,6 +228,21 @@ async def _order_cdk_code(db: AsyncSession, order: ShopOrder) -> Optional[str]:
     return row.scalar_one_or_none()
 
 
+def _order_expires_at(order: ShopOrder) -> Optional[str]:
+    """订单支付有效期（北京时间 ISO，带 +08:00 便于前端按绝对时间倒计时）。
+
+    禁用超时（PAY_ORDER_TIMEOUT_MINUTES<=0）时下发 None，前端不显示倒计时。
+    """
+    if PAY.order_timeout_minutes <= 0:
+        return None
+    try:
+        created = datetime.strptime(order.created_at, "%Y-%m-%dT%H:%M:%S")
+    except (TypeError, ValueError):
+        return None
+    expires = created + timedelta(minutes=PAY.order_timeout_minutes)
+    return expires.strftime("%Y-%m-%dT%H:%M:%S+08:00")
+
+
 async def _dump_order(db: AsyncSession, order: ShopOrder, reveal_cdk: bool = False) -> dict:
     cdk_code = await _order_cdk_code(db, order) if reveal_cdk else None
     return {
@@ -198,6 +256,7 @@ async def _dump_order(db: AsyncSession, order: ShopOrder, reveal_cdk: bool = Fal
         "amountCents": order.amount_cents,
         "status": order.status,
         "statusText": STATUS_LABELS.get(order.status, order.status),
+        "expiresAt": _order_expires_at(order),
         "payType": order.pay_type,
         "tradeNo": order.trade_no,
         "paidAt": order.paid_at,
@@ -281,6 +340,8 @@ class ProductUpsertRequest(BaseModel):
     name: Optional[str] = Field(None, min_length=1, max_length=100)
     category: Optional[str] = Field(None, max_length=50)
     description: Optional[str] = Field(None, max_length=2000)
+    cover_url: Optional[str] = Field(None, alias="coverUrl", max_length=512, description="封面图 URL")
+    images: Optional[list[str]] = Field(None, description="详情图 URL 数组（最多 20 张）")
     price: Optional[str | int | float] = Field(None, description="金额（元，两位小数）")
     is_published: Optional[int] = Field(None, alias="isPublished", ge=0, le=1)
     sort_order: Optional[int] = Field(None, alias="sortOrder")
@@ -289,6 +350,36 @@ class ProductUpsertRequest(BaseModel):
     @classmethod
     def _strip(cls, v):
         return v.strip() if isinstance(v, str) else v
+
+    @field_validator("cover_url", mode="before")
+    @classmethod
+    def _strip_cover(cls, v):
+        return v.strip() if isinstance(v, str) else v
+
+    @field_validator("images", mode="before")
+    @classmethod
+    def _validate_images(cls, v):
+        if v is None:
+            return None
+        if not isinstance(v, list):
+            raise ValueError("images 必须是 URL 数组")
+        out: list[str] = []
+        for item in v:
+            if not isinstance(item, str):
+                raise ValueError("images 元素必须是 URL 字符串")
+            url = item.strip()
+            if not url:
+                continue
+            if not (
+                url.startswith("/api/announcement/uploads/")
+                or url.startswith("http://")
+                or url.startswith("https://")
+            ):
+                raise ValueError("图片 URL 必须以 /api/announcement/uploads/ 或 http(s):// 开头")
+            out.append(url[:512])
+        if len(out) > 20:
+            raise ValueError("详情图最多 20 张")
+        return out
 
     @field_validator("price")
     @classmethod
@@ -337,6 +428,38 @@ async def front_product_detail(product_id: int, db: AsyncSession = Depends(get_d
     return _ok(_dump_product(product, counts.get(product.id, 0)))
 
 
+def _build_pay_form(order: ShopOrder, name: str) -> dict:
+    """组装 V2 页面跳转支付表单（下单 / 重新支付共用）。
+
+    ⚠️ 金额必须取订单快照 amount_cents，不能取商品当前价格——否则后台改价后
+    重新支付会出现「支付成功但金额与订单不一致」而被回调拒绝。
+    """
+    if not PAY.pid or not PAY.merchant_private_key:
+        raise HTTPException(status_code=503, detail="商城支付尚未配置完成，请联系管理员")
+    pay_params: dict[str, str] = {
+        "pid": PAY.pid,
+        "out_trade_no": order.out_trade_no,
+        "notify_url": PAY.notify_url,
+        # {out_trade_no} 占位符在 .env 配一次即可，回跳直达订单详情
+        "return_url": PAY.return_url.replace("{out_trade_no}", order.out_trade_no),
+        "name": name,
+        "money": _cents_to_yuan(order.amount_cents),
+        "timestamp": str(int(time.time())),
+    }
+    if order.pay_type:
+        pay_params["type"] = order.pay_type
+    # sign_type 固定 RSA（V2 协议标识），签名内容里会被剔除，但仍随表单提交
+    pay_params["sign_type"] = "RSA"
+    try:
+        pay_params["sign"] = rsa_sign(
+            pay_params, PAY.merchant_private_key, PAY.sign_algorithm
+        )
+    except Exception as e:
+        logger.error("发起支付加签失败: %s", e)
+        raise HTTPException(status_code=503, detail="支付签名失败，请联系管理员") from e
+    return {"action": PAY.submit_url, "method": "POST", "fields": pay_params}
+
+
 @router.post("/orders")
 async def front_create_order(
     data: OrderCreateRequest,
@@ -373,34 +496,10 @@ async def front_create_order(
     await db.commit()
     await db.refresh(order)
 
-    # return_url 支持 {out_trade_no} 占位符（.env 里配置一次即可，回跳直达订单详情）
-    return_url = PAY.return_url.replace("{out_trade_no}", order.out_trade_no)
-
-    # 组装 V2 页面跳转支付参数（PR-03）；type 为空表示走收银台，不参与签名
-    pay_params: dict[str, str] = {
-        "pid": PAY.pid,
-        "out_trade_no": order.out_trade_no,
-        "notify_url": PAY.notify_url,
-        "return_url": return_url,
-        "name": product.name,
-        "money": _cents_to_yuan(order.amount_cents),
-        "timestamp": str(int(time.time())),
-    }
-    if data.pay_type:
-        pay_params["type"] = data.pay_type
-    # sign_type 固定 RSA（V2 协议标识），签名内容里会被剔除，但仍随表单提交
-    pay_params["sign_type"] = "RSA"
-    try:
-        signature = rsa_sign(pay_params, PAY.merchant_private_key, PAY.sign_algorithm)
-    except Exception as e:
-        logger.error("发起支付加签失败: %s", e)
-        raise HTTPException(status_code=503, detail="支付签名失败，请联系管理员") from e
-    pay_params["sign"] = signature
-
     return _ok(
         {
             "order": await _dump_order(db, order),
-            "payForm": {"action": PAY.submit_url, "method": "POST", "fields": pay_params},
+            "payForm": _build_pay_form(order, product.name),
         },
         "订单已创建，请完成支付",
     )
@@ -412,6 +511,7 @@ async def front_orders(
     user: User = Depends(get_current_user),
 ):
     """当前用户订单列表（FR-04）：仅本人订单，按创建时间倒序。"""
+    await _close_expired_orders(db, user_id=user.id)
     rows = (
         await db.execute(
             select(ShopOrder).where(ShopOrder.user_id == user.id).order_by(ShopOrder.id.desc())
@@ -430,6 +530,8 @@ async def front_order_detail(
 
     用 out_trade_no + user_id 双条件查询——非本人访问返回 404，不泄露订单是否存在。
     """
+    # 先做本用户懒关闭，避免超时的待支付订单仍显示「可支付」
+    await _close_expired_orders(db, user_id=user.id)
     order = (
         await db.execute(
             select(ShopOrder).where(
@@ -441,6 +543,41 @@ async def front_order_detail(
         raise HTTPException(status_code=404, detail="订单不存在")
     reveal = order.status == STATUS_DELIVERED
     return _ok(await _dump_order(db, order, reveal_cdk=reveal))
+
+
+@router.post("/orders/{out_trade_no}/repay")
+async def front_repay_order(
+    out_trade_no: str,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """待支付订单重新发起支付：沿用原订单号与订单快照金额，仅重新加签。
+
+    - 仅订单本人可操作（非本人 404，不泄露订单存在性）；
+    - 仅 pending_payment 可重付，已支付 / 已取消订单 400；
+    - 商品即便已下架也允许完成旧订单支付（用订单快照商品名与金额）。
+    """
+    # 超时订单先关闭，避免绕过前端直接调接口重付
+    await _close_expired_orders(db, user_id=user.id)
+    order = (
+        await db.execute(
+            select(ShopOrder).where(
+                ShopOrder.out_trade_no == out_trade_no, ShopOrder.user_id == user.id
+            )
+        )
+    ).scalar_one_or_none()
+    if order is None:
+        raise HTTPException(status_code=404, detail="订单不存在")
+    if order.status != STATUS_PENDING_PAYMENT:
+        raise HTTPException(status_code=400, detail="该订单无需或无法重新支付")
+
+    return _ok(
+        {
+            "order": await _dump_order(db, order),
+            "payForm": _build_pay_form(order, order.product_name),
+        },
+        "支付参数已刷新，请完成支付",
+    )
 
 
 # ════════════════════════════════════════════════════════════════════
@@ -581,15 +718,17 @@ async def pay_notify(request: Request, db: AsyncSession = Depends(get_db)):
             return PlainTextResponse("fail")
 
         # 6) 幂等：终态直接返回 success，不重复分配（AV-03）
-        if order.status not in _ASSIGNABLE_STATUSES:
+        # cancelled（超时关闭）订单若收到合法通知仍继续处理，避免玩家已付款却丢单
+        if order.status not in _CLAIMABLE_STATUSES:
             note = f"订单已处理（{STATUS_LABELS.get(order.status, order.status)}），幂等返回"
             await _write_notify_log(params, out_trade_no, True, "success", note)
             return PlainTextResponse("success")
+        late_paid = order.status == STATUS_CANCELLED
 
         # 7) 条件更新抢占：只有抢到的请求继续发货，并发重复通知只分配一枚
         # 用显式占位符展开 IN 列表（SQLAlchemy text() 不会自动展开元组参数）
-        status_ph = ", ".join(f":st{i}" for i in range(len(_ASSIGNABLE_STATUSES)))
-        bind_values = {f"st{i}": s for i, s in enumerate(_ASSIGNABLE_STATUSES)}
+        status_ph = ", ".join(f":st{i}" for i in range(len(_CLAIMABLE_STATUSES)))
+        bind_values = {f"st{i}": s for i, s in enumerate(_CLAIMABLE_STATUSES)}
         now = _now_iso()
         claimed = await db.execute(
             text(
@@ -612,6 +751,19 @@ async def pay_notify(request: Request, db: AsyncSession = Depends(get_db)):
         # 8) 事务内分配 CDK；无码则待补货（不展示空码）
         cdk = await _allocate_cdk(db, order)
         await _finish_order(db, order, cdk)
+        if late_paid:
+            # 超时关闭后又收到合法通知：自动恢复并发货，并留审计（钱已到账，不丢单）
+            db.add(
+                ShopAuditLog(
+                    operator_id=0,
+                    operator_name="system",
+                    action="shop_order_timeout_late_paid",
+                    target_type="order",
+                    target_id=str(order.id),
+                    detail=f"订单 {order.out_trade_no} 超时关闭后收到合法支付通知，已自动恢复并发货",
+                    created_at=_now_iso(),
+                )
+            )
         await db.commit()
 
         note = (
@@ -619,6 +771,8 @@ async def pay_notify(request: Request, db: AsyncSession = Depends(get_db)):
             if cdk is not None
             else "支付成功但 CDK 池为空/全部过期，订单进入待补货"
         )
+        if late_paid:
+            note = "超时关闭后收到合法通知，已自动恢复订单：" + note
         await _write_notify_log(params, out_trade_no, True, "success", note)
         return PlainTextResponse("success")
     except Exception as e:
@@ -681,6 +835,8 @@ async def admin_create_product(
         name=data.name,
         category=data.category or "",
         description=data.description or "",
+        cover_url=data.cover_url or "",
+        images_json=json.dumps(data.images or [], ensure_ascii=False),
         price_cents=price_cents,
         is_published=data.is_published or 0,
         sort_order=data.sort_order or 0,
@@ -713,6 +869,12 @@ async def admin_update_product(
         product.category = data.category
     if data.description is not None:
         product.description = data.description
+    if data.cover_url is not None:
+        product.cover_url = data.cover_url
+        changes.append("封面")
+    if data.images is not None:
+        product.images_json = json.dumps(data.images, ensure_ascii=False)
+        changes.append("详情图")
     if data.price is not None:
         try:
             product.price_cents = _yuan_to_cents(data.price, strict=True)
@@ -752,6 +914,7 @@ async def admin_orders(
     _admin: User = Depends(require_admin),
 ):
     """后台订单列表（PRD AR-02）：按订单号 / 玩家 / 状态筛选。"""
+    await _close_expired_orders(db)  # 管理员查看时全局兜底关闭超时订单
     page_size = min(max(pageSize, 1), 100)
     stmt = select(ShopOrder)
     count_stmt = select(func.count()).select_from(ShopOrder)
@@ -895,6 +1058,26 @@ def _parse_cdk_file(content: bytes) -> list[dict[str, str]]:
             for row in reader
         ]
     return [{"code": line.strip(), "expires_at": "", "batch_no": "", "remark": ""} for line in text.splitlines()]
+
+
+@admin_router.get("/cdk/template")
+async def admin_cdk_template(_admin: User = Depends(require_admin)):
+    """下载 CDK 导入模板（CR-01）：UTF-8 CSV（带 BOM，Excel 直接打开不乱码）。
+
+    表头固定 code，可选 expires_at（北京时间 YYYY-MM-DD HH:MM:SS）/ batch_no / remark。
+    示例行仅演示格式，导入前请删除或替换，避免把示例码当成真实库存。
+    """
+    content = (
+        "\ufeff"
+        "code,expires_at,batch_no,remark\n"
+        "EXAMPLE-CODE-REPLACE-ME,,示例批次,请删除或替换本行后导入\n"
+        "EXAMPLE-CODE-WITH-EXPIRY,2030-12-31 23:59:59,示例批次,有效期示例（北京时间）\n"
+    )
+    return Response(
+        content=content.encode("utf-8"),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="cdk-import-template.csv"'},
+    )
 
 
 @admin_router.post("/cdk/import")

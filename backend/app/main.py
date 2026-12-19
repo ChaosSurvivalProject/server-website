@@ -198,6 +198,16 @@ async def on_startup():
                 logger.info("论坛回收站启动兜底清理：物理清除 %s 条超 30 天帖子（ids=%s）", purged, ids)
     except Exception as e:
         logger.warning("论坛回收站启动兜底清理失败: %s", e)
+    # 官网商城：待支付订单超时关闭（启动兜底；判定权威是 created_at，
+    # 前台/后台列表查询与镜像内 cron 每 5 分钟也会做同样关闭）
+    try:
+        from .database import async_session_maker
+        async with async_session_maker() as session:
+            closed_orders = await shop_module._close_expired_orders(session)
+            if closed_orders:
+                logger.info("商城待支付订单启动超时关闭：%s 条", closed_orders)
+    except Exception as e:
+        logger.warning("商城待支付订单启动超时关闭失败: %s", e)
 
 
 # ── 健康检查 ──────────────────────────────────────────────────────

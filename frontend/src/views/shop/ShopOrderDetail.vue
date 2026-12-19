@@ -75,6 +75,31 @@
           </dl>
         </section>
 
+        <!-- ── 待支付：重新发起支付（沿用原订单号与订单金额） ── -->
+        <section v-if="order.status === 'pending_payment'" class="shop-card shop-repay-card">
+          <div>
+            <h2 class="shop-section-title">等待支付</h2>
+            <p class="shop-repay-hint">尚未收到支付通知，可重新发起支付；支付验签通过后 CDK 将自动发放。</p>
+            <p v-if="order.expiresAt" class="shop-repay-countdown">
+              <i class="fa-regular fa-clock"></i>
+              订单有效期剩余
+              <strong :class="{ 'is-urgent': isCountdownExpired(order.expiresAt, now) || remainingMs(order.expiresAt, now) < 60000 }">
+                {{ isCountdownExpired(order.expiresAt, now) ? '00:00' : formatCountdown(order.expiresAt, now) }}
+              </strong>
+              <span>（{{ formatDateTime(order.expiresAt) }} 前，超时后订单自动取消）</span>
+            </p>
+          </div>
+          <button
+            type="button"
+            class="shop-btn shop-btn-primary"
+            :disabled="repaying || isCountdownExpired(order.expiresAt, now)"
+            @click="repay"
+          >
+            <i class="fa-solid fa-credit-card"></i>
+            {{ isCountdownExpired(order.expiresAt, now) ? '已超时' : repaying ? '正在跳转…' : '继续支付' }}
+          </button>
+        </section>
+
         <!-- ── 订单进度 ── -->
         <section class="shop-card">
           <h2 class="shop-section-title">订单进度</h2>
@@ -117,16 +142,27 @@
           <span>当前 CDK 库存不足，订单已进入待补货队列，管理员补货后将为你补发</span>
         </div>
       </template>
+
+      <!-- ── 跳转支付遮罩 ── -->
+      <div v-if="repaying" class="shop-pay-overlay" role="status" aria-live="polite">
+        <div class="shop-pay-overlay-box">
+          <i class="fa-solid fa-spinner fa-spin"></i>
+          <p>正在跳转支付…</p>
+          <span>请稍候，即将进入收银台</span>
+        </div>
+      </div>
     </div>
   </div>
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { shopAPI } from '../../api/api.js'
 import { getToken } from '../../utils/auth.js'
 import { formatDateTime } from '../../utils/date.js'
+import { submitPayForm } from '../../utils/pay.js'
+import { formatCountdown, isCountdownExpired, remainingMs } from '../../utils/countdown.js'
 
 const props = defineProps({
   outTradeNo: { type: String, required: true }
@@ -139,6 +175,9 @@ const order = ref(null)
 const loading = ref(true)
 const error = ref('')
 const copied = ref(false)
+const repaying = ref(false)
+const now = ref(Date.now())
+let countdownTimer = null
 let copyTimer = null
 
 /** 支付返回页：return_url 回跳只展示，不触发发货 */
@@ -215,6 +254,22 @@ async function fetchOrder() {
   }
 }
 
+/** 待支付订单重新发起支付：后端重签后提交隐藏表单到收银台 */
+async function repay() {
+  if (repaying.value) return
+  repaying.value = true
+  try {
+    const data = await shopAPI.repayOrder(props.outTradeNo)
+    submitPayForm(data.payForm)
+  } catch (e) {
+    // 401 / 业务错误由 axiosInstance 全局提示；此处仅兜底本地异常
+    if (e?.message && !e?.response) {
+      error.value = e.message
+    }
+    repaying.value = false
+  }
+}
+
 /** 复制 CDK：优先用 clipboard API，非安全上下文回退 execCommand */
 async function copyCdk() {
   const code = order.value?.cdkCode
@@ -253,11 +308,18 @@ async function copyCdk() {
 }
 
 onMounted(() => {
+  countdownTimer = setInterval(() => {
+    now.value = Date.now()
+  }, 1000)
   if (!getToken()) {
     router.replace({ path: '/login', query: { redirect: route.fullPath } })
     return
   }
   fetchOrder()
+})
+
+onUnmounted(() => {
+  if (countdownTimer) clearInterval(countdownTimer)
 })
 </script>
 
@@ -649,6 +711,87 @@ onMounted(() => {
   background: var(--brand-hover);
   border-color: var(--brand-hover);
   color: var(--text-on-brand);
+}
+
+/* ── 待支付重付 ── */
+.shop-repay-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.shop-repay-hint {
+  margin-top: 6px;
+  font-size: 13px;
+  color: var(--text-2);
+  line-height: 1.6;
+}
+
+.shop-repay-countdown {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+.shop-repay-countdown strong {
+  font-size: 17px;
+  color: var(--info);
+  font-variant-numeric: tabular-nums;
+}
+
+.shop-repay-countdown strong.is-urgent {
+  color: var(--danger-text);
+}
+
+.shop-repay-countdown span {
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+/* ── 跳转支付遮罩 ── */
+.shop-pay-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 3000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(0, 0, 0, 0.55);
+}
+
+.shop-pay-overlay-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 28px 36px;
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text);
+  text-align: center;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.25);
+}
+
+.shop-pay-overlay-box i {
+  font-size: 30px;
+  color: var(--brand);
+}
+
+.shop-pay-overlay-box p {
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.shop-pay-overlay-box span {
+  font-size: 13px;
+  color: var(--text-2);
 }
 
 /* ── 响应式 ── */

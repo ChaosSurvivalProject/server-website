@@ -25,6 +25,10 @@ export type Product = {
   name: string;
   category: string;
   description: string;
+  /** 封面图 URL（空串=未设置） */
+  coverUrl: string;
+  /** 详情多图 URL 数组（最多 20 张） */
+  images: string[];
   /** 元，两位小数字符串 */
   price: string;
   priceCents: number;
@@ -43,6 +47,8 @@ export type ProductInput = {
   name?: string;
   category?: string;
   description?: string;
+  coverUrl?: string;
+  images?: string[];
   price?: string;
   isPublished?: 0 | 1;
   sortOrder?: number;
@@ -177,6 +183,19 @@ export type PayLogPageResult = PagedResult<PayLog>;
 // ── 商品接口 ────────────────────────────────────────────────────────
 
 /** 管理员：商品分页（keyword 按名称模糊搜索） */
+/** 商品图片上传（复用公告通用上传接口，返回可直接写入 coverUrl/images 的相对 URL）。
+ * ⚠️ 必须取 el-upload on-change 首参的 .raw（原生 File），且显式 multipart 头。 */
+export const uploadShopImage = (file: File): Promise<string> => {
+  const fd = new FormData();
+  fd.append("file", file);
+  return http
+    .request<{ url: string }>("post", "/api/announcement/upload/image", {
+      data: fd,
+      headers: { "Content-Type": "multipart/form-data" }
+    })
+    .then(res => res.url);
+};
+
 export const getProducts = (params: {
   page?: number;
   pageSize?: number;
@@ -243,6 +262,15 @@ export const importCdk = (
     headers: { "Content-Type": "multipart/form-data" }
   });
 };
+
+/** 管理员：下载 CDK 导入模板（UTF-8 BOM CSV，带示例行）。
+ * 响应是二进制流而非业务包络，需显式 responseType=blob；
+ * http 响应拦截器遇到 Blob 会直接原样返回（无 code 字段）。
+ */
+export const downloadCdkTemplate = () =>
+  http.request<Blob>("get", "/api/admin/shop/cdk/template", {
+    responseType: "blob"
+  });
 
 /** 管理员：CDK 分页（附带 stock 汇总与 lowStockThreshold） */
 export const getCdkList = (params: {

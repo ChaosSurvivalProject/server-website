@@ -52,27 +52,64 @@
               <div class="shop-order-meta">
                 <span>下单时间：{{ formatDateTime(o.createTime) }}</span>
                 <span class="shop-order-amount">￥{{ o.amount }}</span>
+                <span
+                  v-if="o.status === 'pending_payment' && o.expiresAt"
+                  class="shop-countdown"
+                  :class="{ 'is-urgent': isCountdownExpired(o.expiresAt, now) || remainingMs(o.expiresAt, now) < 60000 }"
+                >
+                  <i class="fa-regular fa-clock"></i>
+                  {{ isCountdownExpired(o.expiresAt, now) ? '支付已超时' : `剩余 ${formatCountdown(o.expiresAt, now)}` }}
+                </span>
               </div>
             </div>
-            <router-link
-              :to="{ name: 'ShopOrderDetail', params: { outTradeNo: o.outTradeNo } }"
-              class="shop-btn shop-order-detail-link"
-            >
-              查看详情<i class="fa-solid fa-chevron-right"></i>
-            </router-link>
+            <div class="shop-order-actions">
+              <button
+                v-if="o.status === 'pending_payment'"
+                type="button"
+                class="shop-btn shop-btn-primary"
+                :disabled="!!repayingNo || isCountdownExpired(o.expiresAt, now)"
+                @click="repay(o)"
+              >
+                <i class="fa-solid fa-credit-card"></i>
+                {{
+                  isCountdownExpired(o.expiresAt, now)
+                    ? '已超时'
+                    : repayingNo === o.outTradeNo
+                      ? '正在跳转…'
+                      : '继续支付'
+                }}
+              </button>
+              <router-link
+                :to="{ name: 'ShopOrderDetail', params: { outTradeNo: o.outTradeNo } }"
+                class="shop-btn shop-order-detail-link"
+              >
+                查看详情<i class="fa-solid fa-chevron-right"></i>
+              </router-link>
+            </div>
           </div>
         </article>
+      </div>
+
+      <!-- ── 跳转支付遮罩 ── -->
+      <div v-if="repayingNo" class="shop-pay-overlay" role="status" aria-live="polite">
+        <div class="shop-pay-overlay-box">
+          <i class="fa-solid fa-spinner fa-spin"></i>
+          <p>正在跳转支付…</p>
+          <span>请稍候，即将进入收银台</span>
+        </div>
       </div>
     </div>
   </div>
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { shopAPI } from '../../api/api.js'
 import { getToken } from '../../utils/auth.js'
 import { formatDateTime } from '../../utils/date.js'
+import { submitPayForm } from '../../utils/pay.js'
+import { formatCountdown, isCountdownExpired, remainingMs } from '../../utils/countdown.js'
 
 const route = useRoute()
 const router = useRouter()
@@ -80,6 +117,10 @@ const router = useRouter()
 const orders = ref([])
 const loading = ref(true)
 const error = ref('')
+const repayingNo = ref('')
+// 单一 tick 驱动整页倒计时（避免每张卡一个定时器）
+const now = ref(Date.now())
+let countdownTimer = null
 
 /** 状态 → 样式类；文案优先用后端 statusText，缺失时本地兜底 */
 const STATUS_FALLBACK = {
@@ -119,12 +160,35 @@ async function fetchOrders() {
   }
 }
 
+/** 待支付订单重新发起支付：后端重签后提交隐藏表单到收银台 */
+async function repay(o) {
+  if (repayingNo.value) return
+  repayingNo.value = o.outTradeNo
+  try {
+    const data = await shopAPI.repayOrder(o.outTradeNo)
+    submitPayForm(data.payForm)
+  } catch (e) {
+    // 401 / 业务错误由 axiosInstance 全局提示；此处仅兜底本地异常
+    if (e?.message && !e?.response) {
+      error.value = e.message
+    }
+    repayingNo.value = ''
+  }
+}
+
 onMounted(() => {
+  countdownTimer = setInterval(() => {
+    now.value = Date.now()
+  }, 1000)
   if (!getToken()) {
     router.replace({ path: '/login', query: { redirect: route.fullPath } })
     return
   }
   fetchOrders()
+})
+
+onUnmounted(() => {
+  if (countdownTimer) clearInterval(countdownTimer)
 })
 </script>
 
@@ -314,6 +378,32 @@ onMounted(() => {
   color: var(--danger);
 }
 
+.shop-countdown {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--info-soft);
+  color: var(--info);
+  font-size: 12.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.shop-countdown.is-urgent {
+  background: var(--danger-soft);
+  color: var(--danger-text);
+}
+
+.shop-order-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  flex: 0 0 auto;
+}
+
 .shop-order-detail-link {
   flex: 0 0 auto;
 }
@@ -360,6 +450,46 @@ onMounted(() => {
   color: var(--text-on-brand);
 }
 
+/* ── 跳转支付遮罩 ── */
+.shop-pay-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 3000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(0, 0, 0, 0.55);
+}
+
+.shop-pay-overlay-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 28px 36px;
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text);
+  text-align: center;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.25);
+}
+
+.shop-pay-overlay-box i {
+  font-size: 30px;
+  color: var(--brand);
+}
+
+.shop-pay-overlay-box p {
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.shop-pay-overlay-box span {
+  font-size: 13px;
+  color: var(--text-2);
+}
+
 /* ── 响应式 ── */
 @media (max-width: 768px) {
   .shop-page {
@@ -379,6 +509,9 @@ onMounted(() => {
   }
   .shop-order-body {
     align-items: stretch;
+  }
+  .shop-order-actions {
+    width: 100%;
   }
   .shop-order-detail-link {
     width: 100%;

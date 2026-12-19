@@ -31,6 +31,23 @@
             <span class="shop-price-symbol">￥</span>{{ product.price }}
           </div>
 
+          <!-- ── 封面 / 详情多图（点击放大） ── -->
+          <div v-if="product.coverUrl" class="shop-detail-cover" @click="openLightbox(product.coverUrl)">
+            <img :src="product.coverUrl" :alt="product.name" />
+          </div>
+          <div v-if="product.images && product.images.length" class="shop-detail-gallery">
+            <button
+              v-for="(img, i) in product.images"
+              :key="i"
+              type="button"
+              class="shop-gallery-item"
+              :aria-label="`查看第 ${i + 1} 张图片`"
+              @click="openLightbox(img)"
+            >
+              <img :src="img" :alt="`${product.name} 图片 ${i + 1}`" loading="lazy" />
+            </button>
+          </div>
+
           <section class="shop-detail-section">
             <h2 class="shop-section-title">商品介绍</h2>
             <p class="shop-detail-desc">{{ product.description || '暂无商品描述' }}</p>
@@ -83,6 +100,14 @@
         />
       </form>
 
+      <!-- ── 图片预览灯箱 ── -->
+      <div v-if="lightboxUrl" class="shop-lightbox" @click="lightboxUrl = ''">
+        <img :src="lightboxUrl" alt="商品图片预览" @click.stop />
+        <button type="button" class="shop-lightbox-close" aria-label="关闭预览" @click="lightboxUrl = ''">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+
       <!-- ── 跳转支付遮罩 ── -->
       <div v-if="paying" class="shop-pay-overlay" role="status" aria-live="polite">
         <div class="shop-pay-overlay-box">
@@ -115,6 +140,11 @@ const submitting = ref(false)
 const paying = ref(false)
 const payForm = ref(null)
 const payFormRef = ref(null)
+const lightboxUrl = ref('')
+
+function openLightbox(url) {
+  lightboxUrl.value = url
+}
 
 const stockInfo = computed(() => {
   const p = product.value
@@ -305,6 +335,47 @@ onMounted(fetchProduct)
   margin-right: 2px;
 }
 
+.shop-detail-cover {
+  margin-top: 16px;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: 10px;
+  background: var(--surface-2);
+  cursor: zoom-in;
+}
+
+.shop-detail-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.shop-detail-gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.shop-gallery-item {
+  padding: 0;
+  border: 1px solid var(--border-soft);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--surface-2);
+  cursor: zoom-in;
+  aspect-ratio: 1;
+}
+
+.shop-gallery-item img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
 .shop-detail-section {
   margin-top: 22px;
 }
@@ -424,6 +495,41 @@ onMounted(fetchProduct)
   text-align: center;
 }
 
+/* ── 图片预览灯箱 ── */
+.shop-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 3200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 32px;
+  background: rgba(0, 0, 0, 0.85);
+  cursor: zoom-out;
+}
+
+.shop-lightbox img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: 8px;
+  cursor: default;
+}
+
+.shop-lightbox-close {
+  position: absolute;
+  top: 20px;
+  right: 24px;
+  width: 44px;
+  height: 44px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.35);
+  color: #fff;
+  font-size: 20px;
+  cursor: pointer;
+}
+
 /* ── 隐藏表单 / 遮罩 ── */
 .shop-pay-form {
   display: none;
@@ -490,6 +596,9 @@ onMounted(fetchProduct)
   }
   .shop-detail-main,
   .shop-buy-panel {
+    padding: 16px;
+  }
+  .shop-lightbox {
     padding: 16px;
   }
 }

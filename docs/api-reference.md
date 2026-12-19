@@ -453,19 +453,22 @@ python3 staff_expire.py --dry-run   # 只统计，不写库
 
 ## 官网商城（商城 MVP，快跑云 V2 + CDK 发放）
 
-实施依据：[商城 MVP 实现 PRD](./商城系统/商城MVP实现PRD.md)。三套路由：前台 `/api/shop/*`（需登录）、后台 `/api/admin/shop/*`（需管理员）、支付异步通知 `/api/pay/notify`（**无鉴权、纯文本响应，包络例外**）。后台入口：内容运营 → 商品管理 / 订单管理 / CDK库存 / 日志查询。
+实施依据：[商城 MVP 实现 PRD](./商城系统/商城MVP实现PRD.md)。三套路由：前台 `/api/shop/*`（需登录）、后台 `/api/admin/shop/*`（需管理员）、支付异步通知 `/api/pay/notify`（**无鉴权、纯文本响应，包络例外**）。后台入口：商城管理 → 商品管理 / 订单管理 / CDK库存 / 日志查询。
 
 ### 前台
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
-| GET | `/api/shop/products` | 上架商品列表（需登录否：公开；字段含 `price`（元字符串两位小数）/`priceCents`/`availableCount`/`inStock`/`lowStock`） |
+| GET | `/api/shop/products` | 上架商品列表（公开；字段含 `price`（元字符串两位小数）/`priceCents`/`coverUrl`/`images`（详情图 URL 数组）/`availableCount`/`inStock`/`lowStock`） |
 | GET | `/api/shop/products/{id}` | 商品详情（含库存状态；未上架/不存在 404） |
 | POST | `/api/shop/orders` | 下单（**需登录**；body `{productId, payType?}`，`payType` 留空走收银台）。返回 `{order, payForm:{action, method:"POST", fields}}`，`fields` 含 `pid`/`out_trade_no`/`notify_url`/`return_url`/`name`/`money`/`timestamp`/`sign_type=RSA`/`sign`（V2 RSA2 加签）；前端据此自动提交隐藏表单到快跑云 |
 | GET | `/api/shop/orders` | 当前用户订单列表（仅本人；按创建时间倒序） |
 | GET | `/api/shop/orders/{outTradeNo}` | 订单详情（**需登录且仅本人**，非本人 404 不泄露存在性；`cdkCode` 仅在 `status=delivered` 后下发） |
+| POST | `/api/shop/orders/{outTradeNo}/repay` | 待支付订单**重新发起支付**（仅本人且 `status=pending_payment`，否则 404/400）；沿用原订单号与订单快照金额，重新加签返回 `{order, payForm}`，前端自动提交表单到收银台 |
 
-订单对象（对外 camelCase）：`{id, outTradeNo, userId, username, productId, productName, amount, amountCents, status, statusText, payType, tradeNo, paidAt, cdkCode, createTime, updateTime}`。状态：`pending_payment` 待支付 / `paid_pending_assign` 已支付待分配 / `delivered` 已发放 CDK（MVP 终态） / `pending_restock` 待补货 / `cancelled` 已取消。
+订单对象（对外 camelCase）：`{id, outTradeNo, userId, username, productId, productName, amount, amountCents, status, statusText, expiresAt, payType, tradeNo, paidAt, cdkCode, createTime, updateTime}`。`expiresAt` 为带 `+08:00` 的绝对时间（创建时间 + 超时分钟数），供前端做倒计时；禁用超时（`PAY_ORDER_TIMEOUT_MINUTES<=0`）时为 `null`。状态：`pending_payment` 待支付 / `paid_pending_assign` 已支付待分配 / `delivered` 已发放 CDK（MVP 终态） / `pending_restock` 待补货 / `cancelled` 已取消。
+
+- **待支付超时关闭**：`pending_payment` 订单创建超过 `PAY_ORDER_TIMEOUT_MINUTES`（默认 30 分钟，`0`=不关闭）自动置 `cancelled`。判定权威 `created_at`（北京时间 ISO）；触发点：前台订单列表/详情/重付接口（按当前用户懒关闭）、后台订单列表（全局）、后端进程启动兜底、镜像内 cron `*/5` 批量（`backend/order_timeout.py`）。超时后不可再「继续支付」（400）；若平台延迟通知稍后到达且验签/金额/pid 全部通过，订单自动恢复并发货（避免已付款丢单），同时写 `shop_order_timeout_late_paid` 系统审计。
 
 ### 支付异步通知（包络例外）
 
@@ -481,11 +484,12 @@ python3 staff_expire.py --dry-run   # 只统计，不写库
 | 方法 | 路径 | 说明 |
 |------|------|------|
 | GET | `/api/admin/shop/products` | 商品分页（`page`/`pageSize`/`keyword`；含可用 CDK 数与 `lowStock` 预警） |
-| POST | `/api/admin/shop/products` | 新增商品（`{name,category,description,price,isPublished,sortOrder}`，`price` 为元字符串） |
-| PUT | `/api/admin/shop/products/{id}` | 编辑 / 上下架（部分更新） |
+| POST | `/api/admin/shop/products` | 新增商品（`{name,category,description,price,isPublished,sortOrder,coverUrl,images}`，`price` 为元字符串；`coverUrl`/`images` 为上传接口返回的可访问 URL，详情图最多 20 张） |
+| PUT | `/api/admin/shop/products/{id}` | 编辑 / 上下架（部分更新，含封面 / 详情图） |
 | GET | `/api/admin/shop/orders` | 订单分页（`outTradeNo`/`username`/`status` 筛选） |
 | GET | `/api/admin/shop/orders/{id}` | 订单详情：`{order, cdk, payLogs}`（含支付通知原始报文与验签结果） |
 | POST | `/api/admin/shop/orders/{id}/assign` | 待补货 / 已支付待分配订单手动补发（写审计；仍无码 400） |
+| GET | `/api/admin/shop/cdk/template` | 下载 CDK 导入模板（UTF-8 BOM CSV，含 `code,expires_at,batch_no,remark` 表头与示例行；`Content-Disposition: attachment`；示例行导入前需删除/替换） |
 | POST | `/api/admin/shop/cdk/import` | CDK 导入（**multipart**：`productId` + `file`，UTF-8 CSV/文本 ≤5MB；表头 `code`，可选 `expires_at`/`batch_no`/`remark`）；返回导入报告（成功/重复/非法统计） |
 | GET | `/api/admin/shop/cdk` | CDK 库存/列表（`productId`/`status` 筛选；另返回 `stock` 各商品可用数与 `lowStockThreshold`） |
 | POST | `/api/admin/shop/cdk/{id}/void` | 手动作废**可用** CDK（写审计） |

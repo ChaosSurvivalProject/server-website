@@ -13,6 +13,7 @@ import json
 import os
 import sys
 import tempfile
+from datetime import datetime, timedelta
 from pathlib import Path
 
 TMP_DIR = Path(tempfile.mkdtemp(prefix="xqly-shop-test-"))
@@ -66,7 +67,7 @@ from app.database import (  # noqa: E402
 )
 from app.main import app  # noqa: E402
 from app.pay_sign import build_sign_content, sign, verify  # noqa: E402
-from sqlalchemy import select, func  # noqa: E402
+from sqlalchemy import select, func, text  # noqa: E402
 
 client = TestClient(app)
 
@@ -159,7 +160,11 @@ def run_all():
     r = client.post(
         "/api/admin/shop/products",
         headers=H(ADMIN_TOKEN),
-        json={"name": "测试月卡", "category": "权限", "description": "30 天权限", "price": "19.90", "isPublished": 1},
+        json={
+            "name": "测试月卡", "category": "权限", "description": "30 天权限", "price": "19.90", "isPublished": 1,
+            "coverUrl": "/api/announcement/uploads/202612/cover.png",
+            "images": ["/api/announcement/uploads/202612/1.png", "/api/announcement/uploads/202612/2.png"],
+        },
     )
     check("后台创建商品", r.status_code == 200 and r.json()["code"] == 0, r.text[:200])
     product_id = r.json()["data"]["id"]
@@ -167,6 +172,10 @@ def run_all():
     r = client.get("/api/shop/products")
     check("前台商品列表仅上架商品", r.status_code == 200 and len(r.json()["data"]) == 1, r.text[:200])
     check("商品对外价格为元字符串", r.json()["data"][0]["price"] == "19.90")
+    p0 = r.json()["data"][0]
+    check("商品下发封面与详情多图",
+          p0["coverUrl"] == "/api/announcement/uploads/202612/cover.png"
+          and len(p0["images"]) == 2, json.dumps(p0, ensure_ascii=False)[:200])
 
     r = client.post("/api/admin/shop/products", headers=H(USER_TOKEN), json={"name": "x", "price": "1"})
     check("普通用户访问后台商品接口被拒 403", r.status_code == 403)
@@ -200,6 +209,18 @@ def run_all():
 
     check("已过期码不进可用池", cdk_status("CODE-A003") == "expired")
 
+    # 导入模板下载（管理员；UTF-8 BOM CSV）
+    r = client.get("/api/admin/shop/cdk/template", headers=H(ADMIN_TOKEN))
+    check(
+        "下载 CDK 导入模板返回带 BOM 的 CSV",
+        r.status_code == 200
+        and r.text.startswith("\ufeffcode,expires_at,batch_no,remark")
+        and "attachment" in r.headers.get("content-disposition", ""),
+        r.text[:80],
+    )
+    check("普通用户不能下载导入模板",
+          client.get("/api/admin/shop/cdk/template", headers=H(USER_TOKEN)).status_code == 403)
+
     # ── 4. 下单 + 支付表单 ────────────────────────────────────────
     r = client.post("/api/shop/orders", headers=H(USER_TOKEN), json={"productId": product_id})
     check("登录用户下单成功", r.status_code == 200 and r.json()["code"] == 0, r.text[:200])
@@ -214,9 +235,24 @@ def run_all():
     # 商户私钥签名 → 用商户公钥验证（认证发起链路）
     merchant_pub = _pem(_merchant_key, False).replace("\\n", "\n")
     check("支付请求签名有效", verify(fields, merchant_pub, fields["sign"], "RSA2"))
+    expires = datetime.strptime(order["expiresAt"], "%Y-%m-%dT%H:%M:%S+08:00")
+    created = datetime.strptime(order["createTime"], "%Y-%m-%dT%H:%M:%S")
+    check("订单下发 30 分钟支付有效期", expires - created == timedelta(minutes=30), order["expiresAt"])
 
     r2 = client.get(f"/api/shop/orders/{order['outTradeNo']}", headers=H(USER2_TOKEN))
     check("非本人访问订单详情返回 404", r2.status_code == 404)
+
+    # 待支付订单重新发起支付
+    rr = client.post(f"/api/shop/orders/{order['outTradeNo']}/repay", headers=H(USER_TOKEN))
+    check("待支付订单可重新发起支付", rr.status_code == 200, rr.text[:200])
+    repay_form = rr.json()["data"]["payForm"]
+    check("重付沿用原订单号与快照金额",
+          repay_form["fields"]["out_trade_no"] == order["outTradeNo"]
+          and repay_form["fields"]["money"] == "19.90")
+    check("重付签名有效",
+          verify(repay_form["fields"], merchant_pub, repay_form["fields"]["sign"], "RSA2"))
+    check("非本人重付返回 404",
+          client.post(f"/api/shop/orders/{order['outTradeNo']}/repay", headers=H(USER2_TOKEN)).status_code == 404)
 
     # ── 5. 异步通知：验签通过 → 分配 CDK ──────────────────────────
     notify = make_notify_params(order, "19.90")
@@ -238,6 +274,8 @@ def run_all():
           delivered["status"] == "delivered" and bool(delivered.get("cdkCode")), json.dumps(delivered, ensure_ascii=False)[:300])
     cdk_code = delivered["cdkCode"]
     check("过期码未被分配", cdk_code != "CODE-A003")
+    check("已发放订单不能重新支付",
+          client.post(f"/api/shop/orders/{order['outTradeNo']}/repay", headers=H(USER_TOKEN)).status_code == 400)
 
     # ── 6. 幂等 ──────────────────────────────────────────────────
     for _ in range(2):
@@ -283,7 +321,38 @@ def run_all():
         r = client.get(f"/api/admin/shop/logs/{path}", headers=H(ADMIN_TOKEN))
         check(f"日志查询 {path} 可用", r.status_code == 200 and r.json()["data"]["total"] > 0, r.text[:150])
 
-    # ── 10. 并发分配：一码不会被分配给两个订单（AV-10）────────────
+    # ── 10. 待支付订单超时关闭（默认 30 分钟）─────────────────────
+    r = client.post("/api/admin/shop/products", headers=H(ADMIN_TOKEN),
+                    json={"name": "超时测试商品", "price": "3.00", "isPublished": 1})
+    timeout_pid = r.json()["data"]["id"]
+    client.post("/api/admin/shop/cdk/import", headers=H(ADMIN_TOKEN),
+                data={"productId": str(timeout_pid)}, files={"file": ("t.txt", b"TIMEOUT-001\n", "text/plain")})
+    r = client.post("/api/shop/orders", headers=H(USER_TOKEN), json={"productId": timeout_pid})
+    timeout_order = r.json()["data"]["order"]
+
+    async def _age_order(order_id):
+        async with async_session_maker() as db:
+            await db.execute(text("UPDATE shop_orders SET created_at = '2020-01-01T00:00:00' WHERE id = :id"),
+                             {"id": order_id})
+            await db.commit()
+
+    asyncio.run(_age_order(timeout_order["id"]))
+    # 查询订单列表时懒关闭
+    r = client.get("/api/shop/orders", headers=H(USER_TOKEN))
+    aged = next(o for o in r.json()["data"] if o["id"] == timeout_order["id"])
+    check("超时订单在列表查询时自动关闭", aged["status"] == "cancelled", aged["status"])
+    check("超时订单不可再发起支付",
+          client.post(f"/api/shop/orders/{timeout_order['outTradeNo']}/repay", headers=H(USER_TOKEN)).status_code == 400)
+    # 关闭后收到合法通知：自动恢复并发货，不丢单
+    r = client.get("/api/pay/notify", params=make_notify_params(timeout_order, "3.00"))
+    check("超时订单的合法延迟通知仍返回 success", r.text == "success", r.text)
+    r = client.get(f"/api/shop/orders/{timeout_order['outTradeNo']}", headers=H(USER_TOKEN))
+    check("超时订单被通知恢复并发货", r.json()["data"]["status"] == "delivered", r.text[:200])
+    r = client.get("/api/admin/shop/logs/audit", headers=H(ADMIN_TOKEN),
+                   params={"action": "shop_order_timeout_late_paid"})
+    check("超时后支付写系统审计", r.json()["data"]["total"] >= 1)
+
+    # ── 11. 并发分配：一码不会被分配给两个订单（AV-10）────────────
     r = client.post("/api/admin/shop/products", headers=H(ADMIN_TOKEN),
                     json={"name": "并发测试商品", "price": "2.00", "isPublished": 1})
     conc_pid = r.json()["data"]["id"]

@@ -46,10 +46,10 @@
 
 ### 生产定时任务（镜像内 cron）
 
-**2026-11-01 起三条任务已进后端镜像**，宿主机 root crontab 退役（原因：宿主机条目随容器改名静默失效——2026-10-31 容器名 `announcement-backend` → `xqly-website-backend` 即踩过，任务静默不跑且无报错）：
+**2026-11-01 起定时任务已进后端镜像（2026-12-19 新增商城超时关闭，共四条）**，宿主机 root crontab 退役（原因：宿主机条目随容器改名静默失效——2026-10-31 容器名 `announcement-backend` → `xqly-website-backend` 即踩过，任务静默不跑且无报错）：
 
 - 任务定义 `backend/crontab` → 构建期落到镜像 `/etc/cron.d/xqly-jobs`；入口脚本 `backend/docker-entrypoint.sh` 先起 `cron` 再 `exec python backend/run.py`；日志进容器 stdout（`docker logs xqly-website-backend`）。
-- 三条任务与时刻：`30 3` github_sync（GitHub Release 批量同步，只增不改幂等）、`0 4` staff_expire（`valid_to` 权威 + 查询时懒更新兜底）、`0 5` forum_purge（`deleted_at` 权威 + 恢复接口自校验 + 列表自过滤）。**三条都是 0 变更空跑安全，漏跑不影响正确性**（只影响时效），该口径未变。
+- 四条任务与时刻：`30 3` github_sync（GitHub Release 批量同步，只增不改幂等）、`0 4` staff_expire（`valid_to` 权威 + 查询时懒更新兜底）、`0 5` forum_purge（`deleted_at` 权威 + 恢复接口自校验 + 列表自过滤）、`*/5` order_timeout（商城待支付订单超时关闭，默认 30 分钟，阈值来自 `backend/.env` 的 `PAY_ORDER_TIMEOUT_MINUTES`；`created_at` 权威 + 前台/后台列表查询与启动时懒关闭兜底）。**四条都是 0 变更空跑安全，漏跑不影响正确性**（只影响时效），该口径未变。
 - **两个必守口径**（改 `backend/crontab` 前必读）：① `/etc/cron.d` 的行是 6 段 `分 时 日 月 周 用户名 命令`，漏用户名会被当成 `user=cd` 而静默不执行；② **cron 不继承容器 environment，也不看 `TZ` 环境变量**——业务路径（`ANNOUNCEMENT_DB` / `ANNOUNCEMENT_UPLOAD_DIR`）必须写进 crontab 且与 `docker-compose.yml` 的 `environment` 同步（否则任务读写 `/app/backend/data`（镜像内路径）而非挂载卷，表现为「跑完什么也没变」）；调度时区看镜像的 `/etc/localtime`（Dockerfile 已设 `Asia/Shanghai`）。
 - `CRON_ENABLED=0` 可关闭镜像内定时任务（本地只跑 API / 联调时用）。
 - **迁移已完成**：生产宿主机旧的 crontab 条目（含三条 `docker exec`）应已清空，否则与镜像内 cron 重复执行（三条都幂等，重复跑不会写坏数据但会白跑）；新装 / 换机时执行 `crontab -l` 确认无残留即可。验证命令见 `for-deploy/README.md`「改定时任务」。

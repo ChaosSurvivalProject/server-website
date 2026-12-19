@@ -11,7 +11,7 @@
 |------|------|--------|
 | `frontend/` | 官网前端（首页、公告、社区论坛、资源中心、商城、员工名片验证） | Vue 3 + Vite + Vue Router + Axios + ECharts |
 | `backend/` | 官网后端（公告、认证、论坛、资源中心、商城支付与 CDK、员工名片、服务器监控、知识库智能客服） | FastAPI + SQLAlchemy (async) + SQLite (aiosqlite) + Pydantic v2 |
-| `admin-frontend/` | 后台管理前端（内容运营含商城 / 社区管理 / 员工管理 / 资源中心 / 智能客服 / 系统管理） | Vue 3 + TypeScript + Element Plus + Pinia（[pure-admin-thin](https://github.com/pure-admin/pure-admin-thin)） |
+| `admin-frontend/` | 后台管理前端（内容运营 / 社区管理 / 员工管理 / 资源中心 / 智能客服 / 商城管理 / 系统管理） | Vue 3 + TypeScript + Element Plus + Pinia（[pure-admin-thin](https://github.com/pure-admin/pure-admin-thin)） |
 
 ## 效果预览
 

@@ -51,6 +51,9 @@
       <!-- ── 商品卡片网格 ── -->
       <div v-else class="shop-grid">
         <article v-for="p in filteredProducts" :key="p.id" class="shop-card">
+          <div v-if="p.coverUrl" class="shop-card-cover">
+            <img :src="p.coverUrl" :alt="p.name" loading="lazy" />
+          </div>
           <div class="shop-card-top">
             <span class="shop-card-cat">{{ p.category || '未分类' }}</span>
             <span class="shop-stock" :class="stockInfo(p).cls">{{ stockInfo(p).text }}</span>
@@ -280,6 +283,22 @@ onMounted(fetchProducts)
   transform: translateY(-3px);
   border-color: var(--brand);
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.09);
+}
+
+.shop-card-cover {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--surface-2);
+  margin-bottom: 12px;
+}
+
+.shop-card-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 
 .shop-card-top {
