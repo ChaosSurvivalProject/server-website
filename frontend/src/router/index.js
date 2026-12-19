@@ -109,6 +109,32 @@ export const routes = [
     props: true
   },
   {
+    path: '/shop',
+    name: 'Shop',
+    // 商城首页（商品列表 + 分类筛选）
+    component: () => import('../views/shop/ShopHome.vue')
+  },
+  {
+    path: '/shop/product/:id',
+    name: 'ShopProduct',
+    // 商品详情 + 下单支付（动态路由，客户端渲染）
+    component: () => import('../views/shop/ShopProductDetail.vue'),
+    props: true
+  },
+  {
+    path: '/shop/orders',
+    name: 'ShopOrders',
+    // 我的订单（需登录）
+    component: () => import('../views/shop/ShopOrders.vue')
+  },
+  {
+    path: '/shop/orders/:outTradeNo',
+    name: 'ShopOrderDetail',
+    // 订单详情 / 支付返回页（需登录，仅本人）
+    component: () => import('../views/shop/ShopOrderDetail.vue'),
+    props: true
+  },
+  {
     path: '/login',
     name: 'Login',
     // 登录/注册共用 AuthView，通过 initialMode 区分

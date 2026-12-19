@@ -14,8 +14,9 @@
 # ⚠️ 调度时区看镜像的 /etc/localtime（不是 TZ 环境变量）：Dockerfile 已把
 #    本地时区设为 Asia/Shanghai，所以下面的 03/04/05 点就是北京时间。
 #
-# 三条任务都是 0 变更空跑安全（github_sync 按 Tag 判存只增不改、其余无到期
-# 数据不写库），漏跑不会写坏数据，只影响时效（详见 AGENTS.md「生产定时任务」）。
+# 四条任务都是 0 变更空跑安全（github_sync 按 Tag 判存只增不改、商城超时关闭
+# 只动 pending_payment、其余无到期数据不写库），漏跑不会写坏数据，只影响时效
+# （详见 AGENTS.md「生产定时任务」）。
 # 日志统一追加到 /proc/1/fd/1（= PID1 的 stdout，即 `docker logs`），
 # 不再落宿主机 /var/log/*.log。
 # ============================================================================
@@ -42,6 +43,11 @@ ANNOUNCEMENT_UPLOAD_DIR=/app/data/uploads
 # 论坛回收站超期清理（0 变更空跑安全；判定权威是 deleted_at，
 # 恢复接口自校验 + 列表自过滤，超期帖用户看不到也恢复不了）
 0 5 * * * root cd /app && python backend/forum_purge.py >> /proc/1/fd/1 2>&1
+
+# 商城待支付订单超时关闭（每 5 分钟，默认 30 分钟超时，PAY_ORDER_TIMEOUT_MINUTES 可配；
+# 阈值来自挂载的 backend/.env，不写进 crontab；幂等只动 pending_payment，
+# 前台/后台列表查询与启动时也会懒关闭兜底——漏跑不影响正确性）
+*/5 * * * * root cd /app && python backend/order_timeout.py >> /proc/1/fd/1 2>&1
 
 # GitHub Release 批量同步（docs/资源中心/GitHub Release 版本同步需求说明.md §3.1；
 # 只增不改、按 Tag 判存跳过已存在版本，幂等——重跑/漏跑都不写坏数据；

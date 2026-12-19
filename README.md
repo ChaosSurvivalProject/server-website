@@ -9,9 +9,9 @@
 
 | 模块 | 说明 | 技术栈 |
 |------|------|--------|
-| `frontend/` | 官网前端（首页、公告、社区论坛、资源中心、员工名片验证） | Vue 3 + Vite + Vue Router + Axios + ECharts |
-| `backend/` | 官网后端（公告、认证、论坛、资源中心、员工名片、服务器监控、知识库智能客服） | FastAPI + SQLAlchemy (async) + SQLite (aiosqlite) + Pydantic v2 |
-| `admin-frontend/` | 后台管理前端（内容运营 / 社区管理 / 员工管理 / 资源中心 / 智能客服 / 系统管理） | Vue 3 + TypeScript + Element Plus + Pinia（[pure-admin-thin](https://github.com/pure-admin/pure-admin-thin)） |
+| `frontend/` | 官网前端（首页、公告、社区论坛、资源中心、商城、员工名片验证） | Vue 3 + Vite + Vue Router + Axios + ECharts |
+| `backend/` | 官网后端（公告、认证、论坛、资源中心、商城支付与 CDK、员工名片、服务器监控、知识库智能客服） | FastAPI + SQLAlchemy (async) + SQLite (aiosqlite) + Pydantic v2 |
+| `admin-frontend/` | 后台管理前端（内容运营 / 社区管理 / 员工管理 / 资源中心 / 智能客服 / 商城管理 / 系统管理） | Vue 3 + TypeScript + Element Plus + Pinia（[pure-admin-thin](https://github.com/pure-admin/pure-admin-thin)） |
 
 ## 效果预览
 
@@ -24,6 +24,7 @@
 
 - 官网 + 公告系统：富文本 / Markdown 双格式公告；先审后发的社区论坛（两级评论、回收站、站内信通知）
 - 资源中心：后台手动维护资源 / 版本 / 下载资产元数据，前台列表筛选 + 详情页，下载经 `/download/asset/{id}` 302 跳转 GitHub 并记录「下载跳转次数」（非 GitHub 实际下载量）
+- 官网商城：快跑云 V2（RSA2 签名）页面跳转支付 + 异步通知验签、幂等发货；CDK 后台导入 / 库存预警 / 原子分配 / 待补货手动补发，玩家订单页查看 CDK（实施依据 [商城 MVP PRD](docs/商城系统/商城MVP实现PRD.md)）
 - 员工名片：二维码扫码验证页 + 管理员台账（撤销 / 续期 / 换码 / CSV 导出）
 - 智能客服：基于知识库的检索增强问答（向量 + FTS5 混合检索、SSE 流式回答）
 - 服务器监控：游戏服务器地址后台可维护（DB 持久化），首页在线状态与排行榜

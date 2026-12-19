@@ -102,8 +102,9 @@
 | GET | `/api/site-config/admin` | 管理员：后台表单回显（全部键 + 字段定义）（**需管理员**） |
 | PUT | `/api/site-config/admin` | 管理员：整包保存 `{settings: {键: 值}}`（**需管理员**） |
 
-- 存储在 SQLite `site_settings` KV 表；键集合由 `backend/app/site_config.py` 的 `FIELD_DEFS` 定义（site.* / banner.* / hero.* / video.* / faction.* / forum.* / footer.* 七个分区），不做自由键。
-- 公开响应按分区分组（`banner.enabled` / `faction.enabled` / `footer.enabled` 为布尔，其余为字符串）；**DB 无该键时回默认值**，前端另有内置默认值兜底（`Home.vue` 的 `HOME_DEFAULT_CONFIG`、`App.vue` 的 `FOOTER_DEFAULT_CONFIG`、`utils/siteBranding.js`），接口失败不开天窗。
+- 存储在 SQLite `site_settings` KV 表；键集合由 `backend/app/site_config.py` 的 `FIELD_DEFS` 定义（site.* / festival.* / banner.* / hero.* / video.* / faction.* / forum.* / footer.* 八个分区），不做自由键。
+- 公开响应按分区分组（`banner.enabled` / `faction.enabled` / `footer.enabled` / `festival.christmasEnabled` / `festival.christmasSnow` 为布尔，其余为字符串）；**DB 无该键时回默认值**，前端另有内置默认值兜底（`Home.vue` 的 `HOME_DEFAULT_CONFIG`、`App.vue` 的 `FOOTER_DEFAULT_CONFIG`、`utils/siteBranding.js`、`utils/festival.js`），接口失败不开天窗。
+- `festival` 分区（`festival.christmasEnabled` / `festival.christmasSnow` / `festival.christmasGreeting`）为节日主题：`App.vue` 启动时读取并写入 `utils/festival.js` 的全局响应式状态，总开关写 `<html data-festival="christmas">` 启用 `assets/styles/christmas.css` 配色皮肤，飘雪画布与悬浮祝福牌由 `components/ChristmasEffects.vue` 渲染；关闭后前端不渲染任何节日 DOM / 画布。
 - `site` 分区（`site.title` / `site.name` / `site.logo`）为全站品牌：`App.vue` 启动时读取并写入 `utils/siteBranding.js` 的全局响应式状态，`site.title` 作为浏览器标签页标题，`site.name` / `site.logo` 用于顶部导航栏与登录/注册页；`site.logo` 置空回退打包内默认图。
 - 富文本字段（`hero.title` / `hero.subtitle` / `hero.description`）支持 `[[绿色]]` `{{紫色}}` 高亮标记，后端校验成对闭合，前端 `frontend/src/utils/highlight.js` 解析成 span（不走 v-html）。
 - 图片字段存 `/api/announcement/uploads/...` 相对 URL（复用公告上传接口）；置空则前端回退打包内默认图。
@@ -213,11 +214,13 @@ data: [DONE]                 ← 一定发（try/finally 保证）
 - `source_type` / `source_path` 仅为兼容旧镜像回退而保留的 DB 列，**不再对外读写**；后台 API 不再提供「来源」筛选参数。
 - 每次摄入或删除自增 `kb_settings.index_version`，服务端下次对话自动重建内存索引，**无需重启**（设计点，勿改成"重启生效"）。
 
-知识库配置（`backend/.env`，**已 gitignore，含 API Key 勿提交**）：总开关 `KB_ENABLED`；对话模型 `KB_CHAT_BASE_URL` / `KB_CHAT_API_KEY` / `KB_CHAT_MODEL`（OpenAI 兼容）+ 思考强度缺省 `KB_CHAT_REASONING_EFFORT`（`off\|low\|high\|max`，默认 `high`=中；后台「智能客服 → 客服设置」可覆盖、即时生效）+ 可选 `KB_CHAT_EXTRA_BODY`（厂商私有参数原样 merge）；Embedding `KB_EMBED_BASE_URL` / `KB_EMBED_API_KEY` / `KB_EMBED_MODEL` / `KB_EMBED_DIM`；检索 `KB_TOP_K` / `KB_MIN_SCORE` / `KB_MAX_CHUNKS` 等；文案 `KB_TITLE` / `KB_GREETING` / `KB_FALLBACK_HINT`；文档上传 `KB_UPLOAD_DIR`（默认 `backend/data/kb_uploads`，已 gitignore）/ `KB_UPLOAD_MAX_MB`（单文件上限，默认 20）。改 `.env` 需重启后端生效（思考强度后台改则无需重启）。启动自检：密钥缺失 → 客服自动关闭（`/kb/info` 返回 `enabled:false`，`/kb/chat` 503）；库内向量维度/模型与配置不一致 → 关闭向量检索降级为仅 FTS，`/kb/admin/stats` 标记"需重建索引"。
+知识库配置（`backend/.env`，**已 gitignore，勿提交**）：总开关 `KB_ENABLED`；检索 `KB_TOP_K` / `KB_MIN_SCORE` / `KB_MAX_CHUNKS` 等；文案 `KB_TITLE` / `KB_GREETING` / `KB_FALLBACK_HINT`；文档上传 `KB_UPLOAD_DIR`（默认 `backend/data/kb_uploads`，已 gitignore）/ `KB_UPLOAD_MAX_MB`（单文件上限，默认 20）。改 `.env` 需重启后端生效。
+
+**模型（对话 / Embedding）不再通过 `.env` 配置**（2026-12-06 起示例文件已移除 `KB_CHAT_*` / `KB_EMBED_*`）：在后台「模型配置」录入供应商（baseUrl / apiKey / 模型名）并在「客服设置」选用后即时生效，apiKey 以 AES-256-GCM 加密落库；加密主密钥首次启动自动生成到数据目录 `model_master_key.txt`（0600，随数据卷持久化）。启动自检：未选用模型 → 客服不可用（`/kb/info` 返回 `enabled:false`，`/kb/chat` 503）；库内向量维度/模型与配置不一致 → 关闭向量检索降级为仅 FTS，`/kb/admin/stats` 标记"需重建索引"。
 
 ## 模型配置平台化（FLPR-85）
 
-平台级模型配置（供应商 / 模型配置 / 选择项）与知识库模块解耦：三张新表 `model_providers` / `model_configs` / `model_selections`（均无 `kb_` 前缀），对话与 Embedding 的运行时配置统一由「选择项 → 模型配置 → 供应商」解析，未配置时回退 `.env`。设计决策见 `docs/智能客服/模型配置平台化决策记录.md`。以下接口**全部需管理员** + `{code, message, data}` 包络 + 字段 camelCase；仅当 `MODEL_SECRET_KEY`（base64 编码的 32 字节）配置合法时注册，否则整组路由不存在，系统按 `.env` 行为运行。
+平台级模型配置（供应商 / 模型配置 / 选择项）与知识库模块解耦：三张新表 `model_providers` / `model_configs` / `model_selections`（均无 `kb_` 前缀），对话与 Embedding 的运行时配置统一由「选择项 → 模型配置 → 供应商」解析；**未配置时不再回退 `.env`**（2026-12-01 调整），客服保持不可用并在后台提示「模型未配置」。设计决策见 `docs/智能客服/模型配置平台化决策记录.md`。以下接口**全部需管理员** + `{code, message, data}` 包络 + 字段 camelCase；主密钥首次启动自动生成（数据目录 `model_master_key.txt`，0600）；**路由无条件注册**，主密钥不可用只影响需要加解密的接口（保存 apiKey / 解密已有 key 返回 503 + 明确原因），不会出现整组 404。
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
@@ -238,10 +241,10 @@ data: [DONE]                 ← 一定发（try/finally 保证）
 
 - `ProviderOut`：`{id, name, type, baseUrl, hasApiKey, extraBody, remark, createTime, updateTime}`。`type` 为 `chat`\|`embed`；`hasApiKey` 为布尔（是否已存 API Key），**响应中只有该布尔，绝无 `apiKey` 明文**；`extraBody` 为厂商私有参数对象（原样 merge 进上游请求体）。
 - `ConfigOut`：`{id, providerId, providerName, type, model, displayName, param, createTime, updateTime}`。`type` 由关联供应商的 `chat`\|`embed` 推导（`model_configs` 本身无 `scene` / 用途字段）；`param` 按 `type` 解释——chat 为 `{contextWindow, maxOutputTokens, reasoningEffort, extraBody}`，embed 为 `{dimension}`；**不含任何密钥字段**。
-- `SelectionsOut`：`{chatModelConfigId, embedModelConfigId, chatModelConfig, embedModelConfig, chatDefault, embedDefault, embedPendingRebuild}`。两个 `*ModelConfigId` 为 `null` 表示该项未选择、回退 `.env`（`KB_CHAT_*` / `KB_EMBED_*`）；`chatDefault` / `embedDefault` 给出 `.env` 口径的模型 / 地址 / 维度供后台展示；`embedPendingRebuild=true` 表示嵌入模型或维度已变更、待全量重建（重建归 FLPR-22）。
+- `SelectionsOut`：`{chatModelConfigId, embedModelConfigId, chatModelConfig, embedModelConfig, chatDefault, embedDefault, chatConfigured, embedConfigured, embedPendingRebuild}`。两个 `*ModelConfigId` 为 `null` 表示该项未选择（客服不可用，**不再回退 `.env`**）；`chatDefault` / `embedDefault` 仅保留 `.env` 口径的模型 / 地址 / 维度供后台展示；`chatConfigured` / `embedConfigured` 供前端显示「模型未配置」警告；`embedPendingRebuild=true` 表示嵌入模型或维度已变更、待全量重建（重建归 FLPR-22）。
 
-- **密钥存储**：`api_key` 以 AES-256-GCM 落库，密文格式 `v1:<base64 nonce(12B)>:<base64 ciphertext+tag>`，AAD 固定为 `provider:<id>`（密文与供应商行绑定，挪到别的行无法解密）；主密钥来自环境变量 `MODEL_SECRET_KEY`（base64 32 字节），**不入库、不进代码仓库、不出现在响应 / 日志 / 异常堆栈**。依赖 `cryptography>=43`（`backend/requirements.txt`）。编辑供应商时 `apiKey` 留空即保留原密文（不会清空，也不会覆盖）。
-- **生效解析**：`kb_llm` / `kb_ingest` / `kb_index` / `kb_retrieve` 每次按需解析——选择项 → `model_configs.param` + 供应商 `base_url` / `api_key`（仅内存中解密）。对话客户端按 `(effort, model, provider, params)` 缓存，**下轮对话即切到新模型，无需重启服务**；选择项为空或配置缺失时回落 `.env`，行为与未上线本功能时完全一致。
+- **密钥存储**：`api_key` 以 AES-256-GCM 落库，密文格式 `v1:<base64 nonce(12B)>:<base64 ciphertext+tag>`，AAD 固定为 `provider:<id>`（密文与供应商行绑定，挪到别的行无法解密）；主密钥优先取环境变量 / `.env`（base64 编码的 32 字节，显式配置即以此为准），未配置时首次启动自动生成并持久化到数据目录 `model_master_key.txt`（0600，与 SQLite 同卷，随数据卷备份），**不入库、不进代码仓库、不出现在响应 / 日志 / 异常堆栈**；丢失该文件（或换掉环境变量）将导致已存 api_key 无法解密（需重新录入）。依赖 `cryptography>=43`（`backend/requirements.txt`）。编辑供应商时 `apiKey` 留空即保留原密文（不会清空，也不会覆盖）。
+- **生效解析**：`kb_llm` / `kb_ingest` / `kb_index` / `kb_retrieve` 每次按需解析——选择项 → `model_configs.param` + 供应商 `base_url` / `api_key`（仅内存中解密）。对话客户端按 `(effort, model, provider, params)` 缓存，**下轮对话即切到新模型，无需重启服务**；选择项为空或配置缺失时按「未配置」处理（客服不可用），不再回落 `.env`。
 - **Embedding 选择变更**：写 `kb_settings.embed_model` / `embed_dim`，置 `kb_settings.embed_pending_rebuild=1` 并 bump `kb_settings.index_version`；`GET /api/kb/admin/stats` 暴露 `embedPendingRebuild` 与生效的 embed 模型 / 维度。**重建流程不在本功能内**（见 FLPR-22 / `TODO.md`）。
 
 ## 员工名片
@@ -448,14 +451,66 @@ python3 staff_expire.py --dry-run   # 只统计，不写库
 - **字典表**：预置 24 项种子（类型/平台/游戏版本/侧别/渠道，幂等按 `type+key` 判存，不覆盖后台改过的值）；tag 无预置项由后台自建；停用用 `enabled=0`（MVP 无删除入口）。
 - 端到端回归脚本：`cd backend && python3 resource_center_smoke_test.py`（临时库 + `TestClient`，66 项断言：CRUD/唯一性/可见性/302 与事件/防重定向/限速/筛选排序/软删/统计）。
 
+## 官网商城（商城 MVP，快跑云 V2 + CDK 发放）
+
+实施依据：[商城 MVP 实现 PRD](./商城系统/商城MVP实现PRD.md)。三套路由：前台 `/api/shop/*`（需登录）、后台 `/api/admin/shop/*`（需管理员）、支付异步通知 `/api/pay/notify`（**无鉴权、纯文本响应，包络例外**）。后台入口：商城管理 → 商品管理 / 订单管理 / CDK库存 / 日志查询。
+
+### 前台
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/api/shop/products` | 上架商品列表（公开；字段含 `price`（元字符串两位小数）/`priceCents`/`coverUrl`/`images`（详情图 URL 数组）/`availableCount`/`inStock`/`lowStock`） |
+| GET | `/api/shop/products/{id}` | 商品详情（含库存状态；未上架/不存在 404） |
+| POST | `/api/shop/orders` | 下单（**需登录**；body `{productId, payType?}`，`payType` 留空走收银台）。返回 `{order, payForm:{action, method:"POST", fields}}`，`fields` 含 `pid`/`out_trade_no`/`notify_url`/`return_url`/`name`/`money`/`timestamp`/`sign_type=RSA`/`sign`（V2 RSA2 加签）；前端据此自动提交隐藏表单到快跑云 |
+| GET | `/api/shop/orders` | 当前用户订单列表（仅本人；按创建时间倒序） |
+| GET | `/api/shop/orders/{outTradeNo}` | 订单详情（**需登录且仅本人**，非本人 404 不泄露存在性；`cdkCode` 仅在 `status=delivered` 后下发） |
+| POST | `/api/shop/orders/{outTradeNo}/repay` | 待支付订单**重新发起支付**（仅本人且 `status=pending_payment`，否则 404/400）；沿用原订单号与订单快照金额，重新加签返回 `{order, payForm}`，前端自动提交表单到收银台 |
+
+订单对象（对外 camelCase）：`{id, outTradeNo, userId, username, productId, productName, amount, amountCents, status, statusText, expiresAt, payType, tradeNo, paidAt, cdkCode, createTime, updateTime}`。`expiresAt` 为带 `+08:00` 的绝对时间（创建时间 + 超时分钟数），供前端做倒计时；禁用超时（`PAY_ORDER_TIMEOUT_MINUTES<=0`）时为 `null`。状态：`pending_payment` 待支付 / `paid_pending_assign` 已支付待分配 / `delivered` 已发放 CDK（MVP 终态） / `pending_restock` 待补货 / `cancelled` 已取消。
+
+- **待支付超时关闭**：`pending_payment` 订单创建超过 `PAY_ORDER_TIMEOUT_MINUTES`（默认 30 分钟，`0`=不关闭）自动置 `cancelled`。判定权威 `created_at`（北京时间 ISO）；触发点：前台订单列表/详情/重付接口（按当前用户懒关闭）、后台订单列表（全局）、后端进程启动兜底、镜像内 cron `*/5` 批量（`backend/order_timeout.py`）。超时后不可再「继续支付」（400）；若平台延迟通知稍后到达且验签/金额/pid 全部通过，订单自动恢复并发货（避免已付款丢单），同时写 `shop_order_timeout_late_paid` 系统审计。
+
+### 支付异步通知（包络例外）
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/api/pay/notify` | 快跑云 V2 异步通知：**平台服务器 GET 回调，无登录态 / CSRF**；返回**纯文本 `success` / `fail`**（非 `{code,message,data}`），不走任何响应拦截器。处理顺序：验签（平台公钥，含全部非空参数与扩展字段）→ `trade_status=TRADE_SUCCESS` → `pid` → `out_trade_no` 存在 → `money` 用 Decimal 与订单金额（分）严格一致 → 条件更新抢占（幂等）→ 事务内原子分配 CDK（池空/全过期置 `pending_restock`）。重复通知直接返回 `success` 且不重复分配；任何失败记 `shop_pay_notify_logs` 并返回非 `success` 触发重试。`return_url` 仅浏览器回跳展示（前端 `/shop/orders/{outTradeNo}?pay_return=1`），**不触发发货**。 |
+
+- nginx 侧已显式登记：`web/nginx.conf` 与 `for-deploy/xqly-app.conf` 的 `/api/` 反代块附近注释说明该路径无鉴权、不得前置拦截；`/shop` 前缀已加入 SPA 兜底 location 正则（两份同步）。
+- 配置全部来自 `backend/.env`：`PAY_PID` / `PAY_MERCHANT_PRIVATE_KEY`（PEM，多行用字面量 `\n`）/ `PAY_PLATFORM_PUBLIC_KEY` / `PAY_NOTIFY_URL` / `PAY_RETURN_URL`（支持 `{out_trade_no}` 占位符）/ `PAY_SUBMIT_URL` / `PAY_SIGN_ALGORITHM`（默认 `RSA2`=SHA256withRSA）/ `PAY_CDK_LOW_STOCK_THRESHOLD`（默认 10）。**密钥不入库、不入仓库、不下发前端、不打日志明文**；V2 必填 `timestamp`（10 位秒级）参与签名。
+
+### 后台（需管理员）
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/api/admin/shop/products` | 商品分页（`page`/`pageSize`/`keyword`；含可用 CDK 数与 `lowStock` 预警） |
+| POST | `/api/admin/shop/products` | 新增商品（`{name,category,description,price,isPublished,sortOrder,coverUrl,images}`，`price` 为元字符串；`coverUrl`/`images` 为上传接口返回的可访问 URL，详情图最多 20 张） |
+| PUT | `/api/admin/shop/products/{id}` | 编辑 / 上下架（部分更新，含封面 / 详情图） |
+| GET | `/api/admin/shop/orders` | 订单分页（`outTradeNo`/`username`/`status` 筛选） |
+| GET | `/api/admin/shop/orders/{id}` | 订单详情：`{order, cdk, payLogs}`（含支付通知原始报文与验签结果） |
+| POST | `/api/admin/shop/orders/{id}/assign` | 待补货 / 已支付待分配订单手动补发（写审计；仍无码 400） |
+| GET | `/api/admin/shop/cdk/template` | 下载 CDK 导入模板（UTF-8 BOM CSV，含 `code,expires_at,batch_no,remark` 表头与示例行；`Content-Disposition: attachment`；示例行导入前需删除/替换） |
+| POST | `/api/admin/shop/cdk/import` | CDK 导入（**multipart**：`productId` + `file`，UTF-8 CSV/文本 ≤5MB；表头 `code`，可选 `expires_at`/`batch_no`/`remark`）；返回导入报告（成功/重复/非法统计） |
+| GET | `/api/admin/shop/cdk` | CDK 库存/列表（`productId`/`status` 筛选；另返回 `stock` 各商品可用数与 `lowStockThreshold`） |
+| POST | `/api/admin/shop/cdk/{id}/void` | 手动作废**可用** CDK（写审计） |
+| GET | `/api/admin/shop/logs/pay-notify` | 支付通知日志（`outTradeNo`/`result` 筛选） |
+| GET | `/api/admin/shop/logs/cdk-import` | CDK 导入日志（`productId` 筛选） |
+| GET | `/api/admin/shop/logs/audit` | 商城操作审计日志（`action` 筛选；导入/作废/补发/商品编辑） |
+
+- 分页结构统一 `{items, page, pageSize, totalPages, total, hasNext, hasPrev}`，其他模块同款。
+- CDK 状态：`available` 可用 / `allocated` 已分配 / `void` 已作废 / `expired` 已过期；`code` 全局唯一、`order_id` 唯一（一码一单、一单一码），已分配/作废/过期码永不回到可用池；过期判定只看 `expires_at`（北京时间 ISO，导入时已过期的码直接落 `expired`）。
+- 数据库表：`shop_products` / `shop_orders` / `shop_cdk_codes` / `shop_pay_notify_logs` / `shop_cdk_import_logs` / `shop_audit_logs`（金额一律以「分」存整数，时间统一北京时间 naive ISO 字符串）。
+- 回归脚本：`cd backend && python3 tests/test_shop_mvp.py`（临时库 + `TestClient`，33 项断言：签名验签 / 商品 CRUD / 导入去重与过期 / 下单与支付表单 / 通知验签与金额校验 / 幂等 / 待补货与手动补发 / 日志 / 5 并发分配唯一性）。
+
 ## 其他
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
 | GET | `/health` | 健康检查 |
 | GET | `/api/kb/info` | 智能客服元信息（见本文「知识库 / 智能客服」一节） |
-| POST | `/api/kb/chat` | 智能客服流式问答（SSE，两个包络例外之一） |
-| GET | `/api/messages/stream` | 站内信实时推送（SSE，另一个包络例外；见「站内信」一节） |
+| POST | `/api/kb/chat` | 智能客服流式问答（SSE，包络例外之一） |
+| GET | `/api/messages/stream` | 站内信实时推送（SSE，包络例外之一；见「站内信」一节） |
+| GET | `/api/pay/notify` | 商城支付异步通知（纯文本 `success`/`fail`，包络例外之三；见「官网商城」一节） |
 | * | `/api/kb/admin/mcp/*`、`/api/kb/admin/tool-config`、`/api/kb/admin/tool-logs`、`/api/kb/admin/chat-config`、`/api/kb/admin/enabled`、`/api/kb/admin/models` | 智能客服 P1：MCP Server 管理 / 工具白名单 / 内置工具配置 / 调用审计 / 思考强度设置 / 启用开关 / 上游模型列表（见「MCP 扩展」小节） |
 
 ## 图片上传

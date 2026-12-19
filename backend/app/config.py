@@ -111,9 +111,9 @@ GITHUB = GitHubConfig(
 
 
 # ── 平台级模型密钥（FLPR-85）────────────────────────────────────
-# AES-256-GCM 主密钥：标准 Base64 文本解码后为 32 字节，来自环境变量 / .env。
+# AES-256-GCM 主密钥：标准 Base64 文本解码后为 32 字节。环境变量 / .env 显式配置时优先；
+# 未配置则由 secret_crypto 首次启动自动生成到数据目录 model_master_key.txt（0600）。
 # 不落库、不进代码仓库、不出现在任何响应 / 日志 / 堆栈；仅 secret_crypto 使用。
-# 缺失或非法时 /api/models/* 不注册，回落 .env 的 KB_CHAT_* / KB_EMBED_* 能力不受影响。
 MODEL_SECRET_KEY = _env_str("MODEL_SECRET_KEY")
 
 
@@ -244,4 +244,50 @@ MAIL = MailConfig(
     sender_name=_env_str("MAIL_SENDER_NAME", "星穹旅驿官网"),
     use_tls=_env_bool("MAIL_USE_TLS", True),
     timeout=_env_int("MAIL_TIMEOUT", 10),
+)
+
+
+def _env_pem(key: str) -> str:
+    """读取 PEM 密钥文本：支持 .env 中的字面量 \\n（写在一行）与真实多行。
+
+    .env 解析器按行读取，多行 PEM 只能写成单行并把换行转义成 `\\n`；这里统一还原。
+    密钥只存在于进程内存，绝不下发前端 / 打日志 / 入库。
+    """
+    raw = os.environ.get(key, "")
+    if not raw:
+        return ""
+    return raw.strip().replace("\\n", "\n")
+
+
+@dataclass(frozen=True)
+class PayConfig:
+    """快跑云 V2 支付配置（PR-01）。密钥只从 backend/.env 读取，不进仓库/库/前端。
+
+    notify_url / return_url 必须是公网 HTTPS 绝对路径；私钥用于请求加签，
+    平台公钥用于异步通知验签。sign_algorithm 默认 RSA2（SHA256withRSA + Base64），
+    联调若确认平台使用 SHA1withRSA 可改 PAY_SIGN_ALGORITHM=RSA（见 pay_sign.py）。
+    """
+
+    pid: str
+    merchant_private_key: str
+    platform_public_key: str
+    notify_url: str
+    return_url: str
+    submit_url: str
+    sign_algorithm: str
+    cdk_low_stock_threshold: int
+    order_timeout_minutes: int
+
+
+PAY = PayConfig(
+    pid=_env_str("PAY_PID"),
+    merchant_private_key=_env_pem("PAY_MERCHANT_PRIVATE_KEY"),
+    platform_public_key=_env_pem("PAY_PLATFORM_PUBLIC_KEY"),
+    notify_url=_env_str("PAY_NOTIFY_URL"),
+    return_url=_env_str("PAY_RETURN_URL"),
+    submit_url=_env_str("PAY_SUBMIT_URL", "https://pay.fastrun.com.cn/api/pay/submit"),
+    sign_algorithm=_env_str("PAY_SIGN_ALGORITHM", "RSA2").upper(),
+    cdk_low_stock_threshold=_env_int("PAY_CDK_LOW_STOCK_THRESHOLD", 10),
+    # 待支付订单超时关闭（分钟）：缺省 30，0 或负数表示不关闭
+    order_timeout_minutes=_env_int("PAY_ORDER_TIMEOUT_MINUTES", 30),
 )

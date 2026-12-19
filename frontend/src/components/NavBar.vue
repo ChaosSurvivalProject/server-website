@@ -136,6 +136,9 @@
         <router-link to="/resources" class="nav-icon" :class="{ 'nav-current': isSection('/resources') }"
           ><i class="fa-solid fa-cube"></i>资源中心</router-link
         >
+        <router-link to="/shop" class="nav-icon" :class="{ 'nav-current': isSection('/shop') }"
+          ><i class="fa-solid fa-cart-shopping"></i>商城</router-link
+        >
         <router-link to="/forum" class="nav-icon" :class="{ 'nav-current': isSection('/forum') }"
           ><i class="fa-solid fa-users"></i>社区</router-link
         >
@@ -152,6 +155,11 @@
           <li>
             <router-link to="/resources" :class="{ active: isSection('/resources') }" @click="closeMenu()"
               ><i class="fa-solid fa-cube"></i>资源中心</router-link
+            >
+          </li>
+          <li>
+            <router-link to="/shop" :class="{ active: isSection('/shop') }" @click="closeMenu()"
+              ><i class="fa-solid fa-cart-shopping"></i>商城</router-link
             >
           </li>
           <li>

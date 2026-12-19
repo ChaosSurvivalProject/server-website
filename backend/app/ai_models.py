@@ -243,7 +243,7 @@ def _provider_api_key(provider: ModelProvider) -> tuple[str, str]:
     if not provider.api_key:
         return "", ""
     if not secret_crypto.available():
-        return "", "MODEL_SECRET_KEY 不可用，无法解密已保存的 api_key"
+        return "", "平台模型主密钥不可用，无法解密已保存的 api_key（检查数据目录 model_master_key.txt 是否可读）"
     try:
         return secret_crypto.decrypt(provider.api_key, provider.id), ""
     except (secret_crypto.CiphertextInvalid, secret_crypto.SecretKeyUnavailable) as e:
@@ -289,7 +289,14 @@ async def create_provider(
     db.add(provider)
     await db.flush()
     if req.api_key:
-        provider.api_key = secret_crypto.encrypt(req.api_key, provider.id)
+        try:
+            provider.api_key = secret_crypto.encrypt(req.api_key, provider.id)
+        except secret_crypto.SecretKeyUnavailable:
+            # 路由始终注册，密钥不可用是运行时故障：明确 503，而不是 500 堆栈
+            raise HTTPException(
+                status_code=503,
+                detail="平台模型主密钥不可用，无法加密保存 api_key（检查数据目录 model_master_key.txt 的写权限后重启后端）",
+            )
     await db.commit()
     await db.refresh(provider)
     return _envelope(_provider_out(provider))
@@ -325,7 +332,16 @@ async def update_provider(
     provider.remark = req.remark.strip()
     # 编辑时不传 apiKey = 保留原值；显式空串 = 清除
     if _field_present(req, "api_key", "apiKey") and req.api_key is not None:
-        provider.api_key = secret_crypto.encrypt(req.api_key, provider.id) if req.api_key else ""
+        if req.api_key:
+            try:
+                provider.api_key = secret_crypto.encrypt(req.api_key, provider.id)
+            except secret_crypto.SecretKeyUnavailable:
+                raise HTTPException(
+                    status_code=503,
+                    detail="平台模型主密钥不可用，无法加密保存 api_key（检查数据目录 model_master_key.txt 的写权限后重启后端）",
+                )
+        else:
+            provider.api_key = ""
     provider.update_time = _now_iso()
     await db.commit()
     await db.refresh(provider)

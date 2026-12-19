@@ -42,13 +42,14 @@
 - **生产使用 web 容器**：生产 web 只绑 `127.0.0.1:8090`，由 1panel/OpenResty 按域名反代；镜像由 CI 构建，绝不在服务器跑 Vite（2C2G 会 OOM）。
 - **2026-10-31 容器名从 `announcement-backend` 改为 `xqly-website-backend`**，2026-11-01 起定时任务已改为**镜像内 cron**（`backend/crontab` + `backend/docker-entrypoint.sh`），不再依赖宿主机 `docker exec` + 容器名，因此该改名不会再让定时任务失效。生产服务器部署本仓库时要在 `/opt/xqly-website` 下 `docker compose pull && docker compose up -d --no-build`（**不要带 `--build`**；旧命令 `cd backend && docker compose up` 已失效）；宿主机上遗留的旧 crontab 条目（如有）需清空，避免与镜像内 cron 重复执行；一次性迁移步骤已随过时文档删除，现行验证见 `for-deploy/README.md`「改定时任务」。数据卷路径已同步改为 `./backend/data` 与 `./backend/.env`——与旧 compose（在 `backend/` 下解析 `./data` / `./.env`）指向的**绝对路径相同**，生产直接 up 不会丢库。
 - 生产 `.env` 的 `KB_ASSET_DIR` 由 compose 显式注入 `/app/data/kb-assets`（环境变量优先于 `.env` 文件值），与持久化卷路径一致。
+- 官网商城（2026-12-19 新增）：`backend/.env` 需配置 `PAY_PID` / `PAY_MERCHANT_PRIVATE_KEY` / `PAY_PLATFORM_PUBLIC_KEY` / `PAY_NOTIFY_URL` / `PAY_RETURN_URL`（PEM 多行写单行时用字面量 `\n`），**改后须重启后端进程**（`docker compose up -d --force-recreate xqly-website-backend`）才生效；密钥只存在于服务器 `.env`，禁止进仓库/镜像/前端/日志。`PAY_NOTIFY_URL` 必须是公网 HTTPS 绝对路径且直接命中 `/api/pay/notify`（平台服务器 GET 回调、无登录态/CSRF），`PAY_RETURN_URL` 支持 `{out_trade_no}` 占位符、仅浏览器回跳展示不发货。两份 nginx 配置已把 `shop` 加入 SPA 兜底正则并显式登记该包络例外，改 1panel 站点设置后需回服务器核对（面板会重生 conf，丢手工补的 `try_files` 与 `include proxy/*.conf`）。
 
 ### 生产定时任务（镜像内 cron）
 
-**2026-11-01 起三条任务已进后端镜像**，宿主机 root crontab 退役（原因：宿主机条目随容器改名静默失效——2026-10-31 容器名 `announcement-backend` → `xqly-website-backend` 即踩过，任务静默不跑且无报错）：
+**2026-11-01 起定时任务已进后端镜像（2026-12-19 新增商城超时关闭，共四条）**，宿主机 root crontab 退役（原因：宿主机条目随容器改名静默失效——2026-10-31 容器名 `announcement-backend` → `xqly-website-backend` 即踩过，任务静默不跑且无报错）：
 
 - 任务定义 `backend/crontab` → 构建期落到镜像 `/etc/cron.d/xqly-jobs`；入口脚本 `backend/docker-entrypoint.sh` 先起 `cron` 再 `exec python backend/run.py`；日志进容器 stdout（`docker logs xqly-website-backend`）。
-- 三条任务与时刻：`30 3` github_sync（GitHub Release 批量同步，只增不改幂等）、`0 4` staff_expire（`valid_to` 权威 + 查询时懒更新兜底）、`0 5` forum_purge（`deleted_at` 权威 + 恢复接口自校验 + 列表自过滤）。**三条都是 0 变更空跑安全，漏跑不影响正确性**（只影响时效），该口径未变。
+- 四条任务与时刻：`30 3` github_sync（GitHub Release 批量同步，只增不改幂等）、`0 4` staff_expire（`valid_to` 权威 + 查询时懒更新兜底）、`0 5` forum_purge（`deleted_at` 权威 + 恢复接口自校验 + 列表自过滤）、`*/5` order_timeout（商城待支付订单超时关闭，默认 30 分钟，阈值来自 `backend/.env` 的 `PAY_ORDER_TIMEOUT_MINUTES`；`created_at` 权威 + 前台/后台列表查询与启动时懒关闭兜底）。**四条都是 0 变更空跑安全，漏跑不影响正确性**（只影响时效），该口径未变。
 - **两个必守口径**（改 `backend/crontab` 前必读）：① `/etc/cron.d` 的行是 6 段 `分 时 日 月 周 用户名 命令`，漏用户名会被当成 `user=cd` 而静默不执行；② **cron 不继承容器 environment，也不看 `TZ` 环境变量**——业务路径（`ANNOUNCEMENT_DB` / `ANNOUNCEMENT_UPLOAD_DIR`）必须写进 crontab 且与 `docker-compose.yml` 的 `environment` 同步（否则任务读写 `/app/backend/data`（镜像内路径）而非挂载卷，表现为「跑完什么也没变」）；调度时区看镜像的 `/etc/localtime`（Dockerfile 已设 `Asia/Shanghai`）。
 - `CRON_ENABLED=0` 可关闭镜像内定时任务（本地只跑 API / 联调时用）。
 - **迁移已完成**：生产宿主机旧的 crontab 条目（含三条 `docker exec`）应已清空，否则与镜像内 cron 重复执行（三条都幂等，重复跑不会写坏数据但会白跑）；新装 / 换机时执行 `crontab -l` 确认无残留即可。验证命令见 `for-deploy/README.md`「改定时任务」。

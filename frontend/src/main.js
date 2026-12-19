@@ -10,6 +10,8 @@ import '@fortawesome/fontawesome-free/css/all.min.css'
 import './assets/styles/markdown.css';
 // 社区（论坛）模块的设计令牌与 Markdown 正文排版（全局，组件私有样式仍各自 scoped）
 import './assets/styles/forum.css'
+// 圣诞节主题皮肤：仅 <html data-festival="christmas"> 时生效（开关见后台网站配置）
+import './assets/styles/christmas.css'
 // 主题：恢复持久化的主题模式 / 自定义主题色，并监听系统主题变化。
 // index.html 的首屏内联脚本已在浏览器同步应用过一次，这里补齐响应式状态与监听；
 // 预渲染在 Node 端没有 window/localStorage，必须只在客户端初始化。

@@ -4,7 +4,12 @@
  */
 export function formatDateTime(timeStr) {
     if (!timeStr) return "";
-    return String(timeStr).replace("T", " ");
+    // 兼容带时区的 ISO（如商城订单 expiresAt '2026-12-19T19:19:24+08:00'）：
+    // 去掉 T 与时区后缀，避免在「xxx 前」这类文案里冒出裸 +08:00 干扰阅读。
+    return String(timeStr)
+        .replace("T", " ")
+        .replace(/(Z|[+-]\d{2}:?\d{2})$/, "")
+        .trim();
 }
 
 export function formatHour(timeStr) {

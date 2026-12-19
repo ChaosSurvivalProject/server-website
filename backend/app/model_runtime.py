@@ -33,6 +33,15 @@ logger = logging.getLogger("uvicorn.error")
 CHAT_SELECTION_KEY = "chatModelConfigId"
 EMBED_SELECTION_KEY = "embedModelConfigId"
 
+# 上游识别用请求头：对话与 Embedding 客户端统一携带，便于网关/上游按调用方区分。
+# User-Agent 必须显式覆盖：OpenAI SDK 默认发 "AsyncOpenAI/Python x.y.z"，
+# 部分网关（如 WorkBuddy 路由面板）按 UA 的 product 段显示客户端名。
+# 值固定为客户端标识，不含任何凭据；如需改名只改这里（两处客户端共用）。
+CLIENT_ID_HEADERS: dict[str, str] = {
+    "X-Client": "XqlyClient",
+    "User-Agent": "XqlyClient/1.0",
+}
+
 REASONING_EFFORT_VALUES = ("off", "low", "high", "max")
 DEFAULT_REASONING_EFFORT = "high"
 
@@ -229,7 +238,7 @@ async def _resolve_provider_config(
     )
     pair = result.first()
     if not pair:
-        logger.warning("模型选用 %s=%s 无有效 %s 配置，回落 .env", selection_key, config_id, expected_type)
+        logger.warning("模型选用 %s=%s 无有效 %s 配置，按未配置处理", selection_key, config_id, expected_type)
         return None
     return pair[0], pair[1]
 
@@ -238,12 +247,12 @@ def _decrypt_or_empty(ciphertext: str, provider_id: int) -> str:
     if not ciphertext:
         return ""
     if not secret_crypto.available():
-        logger.warning("模型 api_key 主密钥不可用，provider=%s 的密钥按空处理（回落 .env 默认）", provider_id)
+        logger.warning("模型 api_key 主密钥不可用，provider=%s 的密钥按空处理（该模型视为未配置）", provider_id)
         return ""
     try:
         return secret_crypto.decrypt(ciphertext, provider_id)
     except (secret_crypto.CiphertextInvalid, secret_crypto.SecretKeyUnavailable) as e:
-        logger.warning("模型 api_key 解密失败，provider=%s：%s（回落 .env 默认）", provider_id, e)
+        logger.warning("模型 api_key 解密失败，provider=%s：%s（该模型视为未配置）", provider_id, e)
         return ""
 
 

@@ -27,6 +27,11 @@ services:
       # backend/Dockerfile 里的 COPY backend/requirements.txt / COPY backend/ 依赖该路径。
       context: .
       dockerfile: backend/Dockerfile
+      args:
+        # 本地构建走国内 PyPI 镜像（本机访问 pypi.org 大包元数据超时）；CI 不传即官方源
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
+        # 本地构建走国内 Debian 源（直连 deb.debian.org 约 17 kB/s）；CI 不传即官方源
+        APT_MIRROR: ${APT_MIRROR:-deb.debian.org}
     # 镜像名：本地 build 会按此名打 tag；生产直接 pull 该镜像（见文件头部署说明）。
     # 测试环境可在根目录 .env 设 IMAGE_PREFIX=server-website-xqly-website 复用本地构建镜像。
     image: ${IMAGE_PREFIX:-ghcr.io/chaossurvivalproject/server-website}-backend:${IMAGE_TAG:-latest}

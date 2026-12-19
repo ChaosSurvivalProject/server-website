@@ -614,6 +614,43 @@ def migrate_forum_article_recycle_columns() -> None:
         logger.warning("forum_articles 表回收站三列迁移检查失败: %s", e)
 
 
+_shop_product_images_migrated = False
+
+
+def migrate_shop_product_images_columns() -> None:
+    """shop_products 补 cover_url / images_json 两列（商城商品图片，幂等）。
+
+    存量行经 ALTER 的 DEFAULT 自动归为「无封面 / 无多图」，前后台展示行为不变；
+    新库 create_all 已含这两列，直接跳过。迁移失败只记 warning 不阻断启动。
+    """
+    global _shop_product_images_migrated
+    if _shop_product_images_migrated:
+        return
+    try:
+        import sqlite3
+
+        con = sqlite3.connect(str(DB_FILE))
+        try:
+            col_names = [row[1] for row in con.execute("PRAGMA table_info('shop_products')")]
+            if "cover_url" not in col_names:
+                con.execute(
+                    "ALTER TABLE shop_products ADD COLUMN cover_url VARCHAR(512) "
+                    "NOT NULL DEFAULT ''"
+                )
+            if "images_json" not in col_names:
+                con.execute(
+                    "ALTER TABLE shop_products ADD COLUMN images_json TEXT "
+                    "NOT NULL DEFAULT '[]'"
+                )
+            con.commit()
+            logger.info("已为 shop_products 补 cover_url / images_json 列（商品图片）")
+        finally:
+            con.close()
+        _shop_product_images_migrated = True
+    except Exception as e:
+        logger.warning("shop_products 商品图片列迁移失败: %s", e)
+
+
 class FactionBetaApplication(Base):
     """阵营对战玩法内测资格申请。
 
@@ -1630,6 +1667,8 @@ async def init_db():
     migrate_kb_document_upload_columns()
     # 知识库文档树（FLPR-71，幂等；存量行 node_id 留空由迁移脚本回填）
     migrate_kb_document_node_columns()
+    # 商城：商品封面 / 详情多图列（幂等；存量行默认无图）
+    migrate_shop_product_images_columns()
     # 站内信：announcements 表迁移到 messages 表（仅对存量库执行，新库跳过）
     await migrate_announcements_to_messages()
 
@@ -1879,3 +1918,124 @@ async def migrate_announcements_to_messages() -> None:
             con.close()
     except Exception as e:
         logger.warning("站内信迁移失败（不阻断启动）: %s", e)
+
+
+# ── 官网商城（商城 MVP，docs/商城系统/商城MVP实现PRD.md §5） ──────────
+# 六张新表全部由 create_all 建出（存量库无这些表，无需补列迁移）。
+# 约定：bool 语义用 int；时间一律 String(30) 北京时间 naive ISO；
+# 金额一律以「分」存整数（price_cents / amount_cents），对外 JSON 再按元展示两位小数，
+# 全程不引入浮点比较（PR-07）。
+# 一码一单、一单一码：shop_cdk_codes.code 唯一、order_id 唯一且可空。
+
+
+class ShopProduct(Base):
+    """商城商品（MVP：单商品单订单，不支持合并支付）。"""
+
+    __tablename__ = "shop_products"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    category: Mapped[str] = mapped_column(String(50), nullable=False, default="", server_default="")
+    description: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    # 封面与详情多图：URL 走通用上传接口 /api/announcement/upload/image 的相对路径；
+    # images_json 存 JSON 数组文本（对外 JSON 为 camelCase 的 images 数组）
+    cover_url: Mapped[str] = mapped_column(
+        String(512), nullable=False, default="", server_default=""
+    )
+    images_json: Mapped[str] = mapped_column(
+        Text, nullable=False, default="[]", server_default="[]"
+    )
+    price_cents: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")  # 金额（分）
+    is_published: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")  # 0=下架 1=上架
+    sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    created_at: Mapped[str] = mapped_column(String(30), nullable=False)
+    updated_at: Mapped[str] = mapped_column(String(30), nullable=False)
+
+
+class ShopOrder(Base):
+    """商城订单：out_trade_no 全局唯一；状态机见 PRD §5。"""
+
+    __tablename__ = "shop_orders"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    out_trade_no: Mapped[str] = mapped_column(String(64), nullable=False, unique=True, index=True)
+    user_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    username: Mapped[str] = mapped_column(String(100), nullable=False, default="", server_default="")  # 下单时快照，后台展示用
+    product_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    product_name: Mapped[str] = mapped_column(String(100), nullable=False, default="", server_default="")  # 价格/名称快照
+    amount_cents: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")  # 下单时价格快照（分）
+    status: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="pending_payment", server_default="pending_payment"
+    )  # pending_payment | paid_pending_assign | delivered | pending_restock | cancelled
+    pay_type: Mapped[str] = mapped_column(String(32), nullable=False, default="", server_default="")
+    trade_no: Mapped[str] = mapped_column(String(64), nullable=False, default="", server_default="")  # 平台订单号
+    paid_at: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)
+    cdk_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[str] = mapped_column(String(30), nullable=False, index=True)
+    updated_at: Mapped[str] = mapped_column(String(30), nullable=False)
+
+
+class ShopCdkCode(Base):
+    """CDK 码池：status 四态；expired 由分配/导入时按 expires_at 回写，不靠定时任务。"""
+
+    __tablename__ = "shop_cdk_codes"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    code: Mapped[str] = mapped_column(String(128), nullable=False, unique=True, index=True)
+    product_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    status: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="available", server_default="available"
+    )  # available | allocated | void | expired
+    order_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, unique=True)
+    expires_at: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)  # 北京时间 ISO，空=永不过期
+    batch_no: Mapped[str] = mapped_column(String(64), nullable=False, default="", server_default="")
+    remark: Mapped[str] = mapped_column(String(255), nullable=False, default="", server_default="")
+    imported_by: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    imported_at: Mapped[str] = mapped_column(String(30), nullable=False, default="", server_default="")
+    allocated_at: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)
+
+
+class ShopPayNotifyLog(Base):
+    """支付异步通知原始报文与处理结果（金审追溯；不含任何密钥）。"""
+
+    __tablename__ = "shop_pay_notify_logs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    out_trade_no: Mapped[str] = mapped_column(String(64), nullable=False, default="", server_default="", index=True)
+    raw_params: Mapped[str] = mapped_column(Text, nullable=False, default="{}", server_default="{}")  # JSON 文本
+    sign_valid: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    result: Mapped[str] = mapped_column(String(24), nullable=False, default="fail", server_default="fail")  # success | fail
+    message: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    created_at: Mapped[str] = mapped_column(String(30), nullable=False, index=True)
+
+
+class ShopCdkImportLog(Base):
+    """CDK 导入报告：成功/重复/非法分行统计，detail 存跳过原因摘要。"""
+
+    __tablename__ = "shop_cdk_import_logs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    product_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    filename: Mapped[str] = mapped_column(String(255), nullable=False, default="", server_default="")
+    operator_id: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    total_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    success_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    duplicate_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    invalid_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    detail: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    created_at: Mapped[str] = mapped_column(String(30), nullable=False, index=True)
+
+
+class ShopAuditLog(Base):
+    """商城后台操作审计（导入 / 作废 / 补发 / 商品上下架）。"""
+
+    __tablename__ = "shop_audit_logs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    operator_id: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    operator_name: Mapped[str] = mapped_column(String(100), nullable=False, default="", server_default="")
+    action: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    target_type: Mapped[str] = mapped_column(String(32), nullable=False, default="", server_default="")
+    target_id: Mapped[str] = mapped_column(String(64), nullable=False, default="", server_default="")
+    detail: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    created_at: Mapped[str] = mapped_column(String(30), nullable=False, index=True)

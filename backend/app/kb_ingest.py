@@ -180,6 +180,7 @@ def get_embeddings(runtime=None) -> OpenAIEmbeddings:
             model=rt.model,
             api_key=rt.api_key or "not-needed",
             base_url=rt.base_url,
+            default_headers=dict(_model_runtime.CLIENT_ID_HEADERS),
             check_embedding_ctx_length=False,  # 非 OpenAI 模型不要先用 tiktoken 切 token
             tiktoken_enabled=False,
             chunk_size=EMBED_BATCH_SIZE,

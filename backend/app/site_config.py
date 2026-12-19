@@ -3,8 +3,8 @@
 数据形态：site_settings KV 表（app/database.py SiteSetting），键集合由
 FIELD_DEFS 定义、后台整包读写，不做自由键（防脏数据、防未知键注入）。
 
-分区：site.*（站点标识：标题/名称/logo）、banner.*、hero.*、video.*、
-faction.*、forum.*、footer.*。
+分区：site.*（站点标识：标题/名称/logo）、festival.*（节日主题：圣诞节开关/
+飘雪/祝福语）、banner.*、hero.*、video.*、faction.*、forum.*、footer.*。
 
 接口：
 - GET  /api/site-config            公开：首页渲染读取（未配置的键回默认值）
@@ -47,6 +47,11 @@ FIELD_DEFS: dict[str, dict[str, Any]] = {
     "site.title": {"type": "text", "label": "网站标题", "max": 100},
     "site.name": {"type": "text", "label": "网站名称", "max": 30},
     "site.logo": {"type": "image", "label": "网站 Logo"},
+    # 节日主题（圣诞节）：全站皮肤（导航栏/页脚/卡片配色）+ 飘雪与彩灯特效。
+    # 关闭后前端不渲染任何节日 DOM / 画布，刷新页面即恢复日常样式。
+    "festival.christmasEnabled": {"type": "bool", "label": "圣诞节主题开关"},
+    "festival.christmasSnow": {"type": "bool", "label": "飘雪特效开关"},
+    "festival.christmasGreeting": {"type": "text", "label": "节日祝福语", "max": 60},
     # 顶部内测横幅（常驻显示）
     "banner.enabled": {"type": "bool", "label": "横幅开关"},
     "banner.text": {"type": "textarea", "label": "横幅文案", "max": 200},
@@ -99,6 +104,10 @@ DEFAULTS: dict[str, str] = {
     "site.title": "星穹旅驿 | 我的世界 Java/基岩互通 1.21.11 生存服",
     "site.name": "星穹旅驿",
     "site.logo": "",  # 空 = 前端回退打包内默认 logo 图
+    # 圣诞节默认开启（12 月上线即生效）；祝福语为空时前端不渲染悬浮祝福牌
+    "festival.christmasEnabled": "1",
+    "festival.christmasSnow": "1",
+    "festival.christmasGreeting": "圣诞快乐 · 愿星穹的雪落在你肩上",
     "banner.enabled": "1",
     "banner.text": "🔔 S1「长夜与残阳」赛季进行中 · 黎明誓约 / 暮夜同盟 常规招募开放",
     "banner.linkText": "查看进服指南",
@@ -222,12 +231,13 @@ async def _load_rows(db: AsyncSession) -> dict[str, str]:
 async def get_site_config(db: AsyncSession = Depends(get_db)):
     """公开：首页渲染读取（未配置键回默认值）。
 
-    Response: {code, message, data: {site: {...}, banner: {...}, hero: {...}, video: {...}, faction: {...}, forum: {...}, footer: {...}}}
+    Response: {code, message, data: {site: {...}, festival: {...}, banner: {...}, hero: {...}, video: {...}, faction: {...}, forum: {...}, footer: {...}}}
     """
     rows = await _load_rows(db)
     merged = _merge_defaults(rows)
     grouped: dict[str, dict[str, Any]] = {
         "site": {},
+        "festival": {},
         "banner": {},
         "hero": {},
         "video": {},
@@ -237,7 +247,9 @@ async def get_site_config(db: AsyncSession = Depends(get_db)):
     }
     for key, value in merged.items():
         section, field = key.split(".", 1)
-        if field == "enabled":
+        # 布尔语义按 FIELD_DEFS 的 type 判定（banner/faction/footer 的 enabled 与
+        # festival 的 christmasEnabled / christmasSnow 统一走这里，避免逐个硬编码）
+        if FIELD_DEFS[key]["type"] == "bool":
             grouped[section][field] = value == "1"
         else:
             grouped[section][field] = value
