@@ -49,12 +49,37 @@ def build_sign_content(params: Mapping[str, object]) -> str:
     return "&".join(f"{k}={v}" for k, v in items)
 
 
+def _wrap_bare_base64(body: str, label: str) -> str:
+    """把商户后台常见的「裸 base64 DER」补成 PEM（64 字符折行 + 头尾）。"""
+    compact = "".join(body.split())
+    lines = "\n".join(compact[i : i + 64] for i in range(0, len(compact), 64))
+    return f"-----BEGIN {label}-----\n{lines}\n-----END {label}-----"
+
+
 def _private_key(pem: str) -> rsa.RSAPrivateKey:
-    """加载 PKCS#1（BEGIN RSA PRIVATE KEY）或 PKCS#8（BEGIN PRIVATE KEY）私钥。"""
+    """加载私钥：支持完整 PEM（PKCS#1 / PKCS#8）与裸 base64 DER。
+
+    快跑云商户后台复制出来的常常是一整串 base64（没有 BEGIN/END 行），
+    直接 load_pem_private_key 会报 MalformedFraming；这里先尝试补 PKCS#8
+    头尾，再尝试 PKCS#1，两种都失败才判定为非法密钥。
+    """
     if not pem or not pem.strip():
         raise ValueError("商户私钥未配置（PAY_MERCHANT_PRIVATE_KEY）")
-    data = pem.strip().encode("utf-8")
-    key = serialization.load_pem_private_key(data, password=None)
+    text = pem.strip()
+    if "-----BEGIN" in text:
+        key = serialization.load_pem_private_key(text.encode("utf-8"), password=None)
+    else:
+        key = None
+        for label in ("PRIVATE KEY", "RSA PRIVATE KEY"):
+            try:
+                key = serialization.load_pem_private_key(
+                    _wrap_bare_base64(text, label).encode("utf-8"), password=None
+                )
+                break
+            except Exception:
+                continue
+        if key is None:
+            raise ValueError("商户私钥不是合法的 PEM / Base64 DER")
     if not isinstance(key, rsa.RSAPrivateKey):
         raise ValueError("商户私钥不是 RSA 私钥")
     return key
