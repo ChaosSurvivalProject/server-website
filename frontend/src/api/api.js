@@ -583,6 +583,47 @@ export const resourcesAPI = {
   getResource: (slug) => axiosInstance.get(`/api/resources/${encodeURIComponent(slug)}`, { silent: true })
 };
 
+// 官网商城 API（前台；契约参照 backend/app/shop.py）
+// axiosInstance 已解包 {code,message,data} 包络，这里拿到的都是裸 data，组件不再判 code。
+// 支付跳转由前端用后端返回的 payForm 组隐藏表单提交，不走 axios。
+export const shopAPI = {
+  /**
+   * 上架商品列表（公开）
+   * @returns {Promise} - data: [{id, name, category, description, price, priceCents,
+   *   isPublished, sortOrder, createTime, updateTime, availableCount, inStock, lowStock}]
+   */
+  getProducts: () => axiosInstance.get('/api/shop/products'),
+
+  /**
+   * 商品详情（公开；未上架/不存在 404）
+   * @param {number|string} id
+   * @returns {Promise} - data: 同列表项
+   */
+  getProduct: (id) => axiosInstance.get(`/api/shop/products/${id}`),
+
+  /**
+   * 创建订单（需登录；401 由 axiosInstance 全局处理）
+   * @param {{productId: number, payType?: string}} payload
+   * @returns {Promise} - data: {order: Order, payForm: {action, method:'POST', fields: Record<string,string>}}
+   */
+  createOrder: ({ productId, payType }) =>
+    axiosInstance.post('/api/shop/orders', { productId, payType }),
+
+  /**
+   * 我的订单列表（需登录）
+   * @returns {Promise} - data: [Order]
+   */
+  getOrders: () => axiosInstance.get('/api/shop/orders'),
+
+  /**
+   * 订单详情（需登录，仅本人；非本人 404）
+   * @param {string} outTradeNo
+   * @returns {Promise} - data: Order（cdkCode 仅 delivered 时存在）
+   */
+  getOrder: (outTradeNo) =>
+    axiosInstance.get(`/api/shop/orders/${encodeURIComponent(outTradeNo)}`),
+};
+
 // 导出所有API
 export default {
   auth: authAPI,
@@ -594,4 +635,5 @@ export default {
   forum: forumAPI,
   messages: messagesAPI,
   resources: resourcesAPI,
+  shop: shopAPI,
 };

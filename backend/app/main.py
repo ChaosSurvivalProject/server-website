@@ -15,6 +15,9 @@ Endpoints:
   /api/forum/*                       社区论坛（公开 + 登录用户 + 管理员）
   /api/resources/*                   资源中心（公开只读 + 管理员 CRUD/统计）
   /download/asset/{id}               下载跳转端点（记录事件后 302 到 GitHub Release 资产）
+  /api/shop/*                        官网商城前台（商品 / 订单；需登录）
+  /api/admin/shop/*                  官网商城后台（商品 / 订单 / CDK / 日志；需管理员）
+  /api/pay/notify                    快跑云 V2 异步通知（无鉴权，返回纯文本 success/fail，包络例外）
 """
 import logging
 import os
@@ -35,6 +38,7 @@ from . import staff as staff_module
 from . import forum as forum_module
 from . import messages as messages_module
 from . import resource_center as resource_center_module
+from . import shop as shop_module
 from .auth import bootstrap
 from .auth.deps import require_admin
 from .auth.router import router as auth_router
@@ -126,6 +130,13 @@ app.include_router(resource_center_module.download_router)
 
 # 站点配置（系统管理-网站配置；首页个性化元素可配置化，/api/site-config 公开 + 管理端）
 app.include_router(site_config_router, prefix="/api")
+
+# 官网商城（商城 MVP）：前台 / 后台 / 支付异步通知三套路由。
+# /api/pay/notify 无鉴权、返回纯文本 success/fail，是全项目的响应包络例外之一
+# （另两个为 SSE：/api/kb/chat、/api/messages/stream），已登记在 docs/api-reference.md。
+app.include_router(shop_module.router, prefix="/api")
+app.include_router(shop_module.admin_router, prefix="/api")
+app.include_router(shop_module.pay_router, prefix="/api")
 
 
 # 通用图片上传（管理员）：资源图标/封面、员工头像、论坛 Banner/封面等后台模块共用。

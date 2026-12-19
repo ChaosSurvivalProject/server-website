@@ -76,3 +76,14 @@
 
 - [ ] 后端 CORS `allow_origins=["*"]` 生产收紧评估（同源部署下可直接收窄）（FLPR-53）
 - [ ] 记忆项：HTTPS 证书 **2026-12-24 到期**（Let's Encrypt 通配符 `*.xt91tv.shop`，90 天一签，**到期未换 = 全站不可访问**）（FLPR-54）。证书现由 1panel「SSL」管理并下发给站点（`/opt/1panel/www/sites/xqly.xt91tv.shop/ssl/`），续期后在面板里替换该证书再重载 OpenResty 即可——**旧的裸机路径 `/etc/nginx/ssl/` 与 `nginx -s reload` 已随换服务器废弃**（详见 `AGENTS.md`「部署拓扑（生产）」与「已知遗留 / 注意事项」）
+
+## 官网商城 MVP：上线前待确认 / 二期候选
+
+> MVP 实现（商品 / 订单 / 快跑云 V2 支付与回调 / CDK 导入分配 / 后台管理）已交付，实施依据 [商城 MVP 实现 PRD](docs/商城系统/商城MVP实现PRD.md)，接口见 `docs/api-reference.md`「官网商城」；后端回归 `cd backend && python3 tests/test_shop_mvp.py`（33 项全过）。下列为 PRD §9 标注的**联调/上线前必须确认**与 §1.3 明确不做的二期项。
+
+- [ ] **快跑云商户凭据与签名联调**（上线前必须）：商户后台取 `pid` / 商户私钥 / 平台公钥填入 `backend/.env`（`PAY_*`），沙箱或 0.01 元小额实测确认 V2 `sign` 的 Base64 细节与官方 PHP SDK V2.0 一致；若平台实际用 SHA1withRSA，改 `PAY_SIGN_ALGORITHM=RSA`
+- [ ] 确认生产 `PAY_NOTIFY_URL` / `PAY_RETURN_URL` 公网 HTTPS 路径、通知重试策略与可达性监控（平台服务器 GET 回调无登录态）
+- [ ] 确认实际可用支付方式（`alipay` / `wxpay`）及是否默认走收银台（前端下单 `payType` 留空即可）
+- [ ] 游戏内 CDK 插件选型 / 开发（**不在 MVP 范围**）：确认导出 CSV 格式与商城 `CR-02` 一致、核销原子条件更新、失败尝试限制；如需「已兑换」状态则走离线对账（二期）
+- [ ] 官网账号与游戏角色 UUID 绑定（MVP 未强制绑定，仅记录官网用户）；商品类型与定价最终定稿
+- [ ] 二期：退款 / 关闭订单 / 订单查询补偿接口、优惠券 / 积分 / 限购、购物车合并支付、离线核销对账（PRD §1.3）

@@ -451,14 +451,62 @@ python3 staff_expire.py --dry-run   # 只统计，不写库
 - **字典表**：预置 24 项种子（类型/平台/游戏版本/侧别/渠道，幂等按 `type+key` 判存，不覆盖后台改过的值）；tag 无预置项由后台自建；停用用 `enabled=0`（MVP 无删除入口）。
 - 端到端回归脚本：`cd backend && python3 resource_center_smoke_test.py`（临时库 + `TestClient`，66 项断言：CRUD/唯一性/可见性/302 与事件/防重定向/限速/筛选排序/软删/统计）。
 
+## 官网商城（商城 MVP，快跑云 V2 + CDK 发放）
+
+实施依据：[商城 MVP 实现 PRD](./商城系统/商城MVP实现PRD.md)。三套路由：前台 `/api/shop/*`（需登录）、后台 `/api/admin/shop/*`（需管理员）、支付异步通知 `/api/pay/notify`（**无鉴权、纯文本响应，包络例外**）。后台入口：内容运营 → 商品管理 / 订单管理 / CDK库存 / 日志查询。
+
+### 前台
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/api/shop/products` | 上架商品列表（需登录否：公开；字段含 `price`（元字符串两位小数）/`priceCents`/`availableCount`/`inStock`/`lowStock`） |
+| GET | `/api/shop/products/{id}` | 商品详情（含库存状态；未上架/不存在 404） |
+| POST | `/api/shop/orders` | 下单（**需登录**；body `{productId, payType?}`，`payType` 留空走收银台）。返回 `{order, payForm:{action, method:"POST", fields}}`，`fields` 含 `pid`/`out_trade_no`/`notify_url`/`return_url`/`name`/`money`/`timestamp`/`sign_type=RSA`/`sign`（V2 RSA2 加签）；前端据此自动提交隐藏表单到快跑云 |
+| GET | `/api/shop/orders` | 当前用户订单列表（仅本人；按创建时间倒序） |
+| GET | `/api/shop/orders/{outTradeNo}` | 订单详情（**需登录且仅本人**，非本人 404 不泄露存在性；`cdkCode` 仅在 `status=delivered` 后下发） |
+
+订单对象（对外 camelCase）：`{id, outTradeNo, userId, username, productId, productName, amount, amountCents, status, statusText, payType, tradeNo, paidAt, cdkCode, createTime, updateTime}`。状态：`pending_payment` 待支付 / `paid_pending_assign` 已支付待分配 / `delivered` 已发放 CDK（MVP 终态） / `pending_restock` 待补货 / `cancelled` 已取消。
+
+### 支付异步通知（包络例外）
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/api/pay/notify` | 快跑云 V2 异步通知：**平台服务器 GET 回调，无登录态 / CSRF**；返回**纯文本 `success` / `fail`**（非 `{code,message,data}`），不走任何响应拦截器。处理顺序：验签（平台公钥，含全部非空参数与扩展字段）→ `trade_status=TRADE_SUCCESS` → `pid` → `out_trade_no` 存在 → `money` 用 Decimal 与订单金额（分）严格一致 → 条件更新抢占（幂等）→ 事务内原子分配 CDK（池空/全过期置 `pending_restock`）。重复通知直接返回 `success` 且不重复分配；任何失败记 `shop_pay_notify_logs` 并返回非 `success` 触发重试。`return_url` 仅浏览器回跳展示（前端 `/shop/orders/{outTradeNo}?pay_return=1`），**不触发发货**。 |
+
+- nginx 侧已显式登记：`web/nginx.conf` 与 `for-deploy/xqly-app.conf` 的 `/api/` 反代块附近注释说明该路径无鉴权、不得前置拦截；`/shop` 前缀已加入 SPA 兜底 location 正则（两份同步）。
+- 配置全部来自 `backend/.env`：`PAY_PID` / `PAY_MERCHANT_PRIVATE_KEY`（PEM，多行用字面量 `\n`）/ `PAY_PLATFORM_PUBLIC_KEY` / `PAY_NOTIFY_URL` / `PAY_RETURN_URL`（支持 `{out_trade_no}` 占位符）/ `PAY_SUBMIT_URL` / `PAY_SIGN_ALGORITHM`（默认 `RSA2`=SHA256withRSA）/ `PAY_CDK_LOW_STOCK_THRESHOLD`（默认 10）。**密钥不入库、不入仓库、不下发前端、不打日志明文**；V2 必填 `timestamp`（10 位秒级）参与签名。
+
+### 后台（需管理员）
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/api/admin/shop/products` | 商品分页（`page`/`pageSize`/`keyword`；含可用 CDK 数与 `lowStock` 预警） |
+| POST | `/api/admin/shop/products` | 新增商品（`{name,category,description,price,isPublished,sortOrder}`，`price` 为元字符串） |
+| PUT | `/api/admin/shop/products/{id}` | 编辑 / 上下架（部分更新） |
+| GET | `/api/admin/shop/orders` | 订单分页（`outTradeNo`/`username`/`status` 筛选） |
+| GET | `/api/admin/shop/orders/{id}` | 订单详情：`{order, cdk, payLogs}`（含支付通知原始报文与验签结果） |
+| POST | `/api/admin/shop/orders/{id}/assign` | 待补货 / 已支付待分配订单手动补发（写审计；仍无码 400） |
+| POST | `/api/admin/shop/cdk/import` | CDK 导入（**multipart**：`productId` + `file`，UTF-8 CSV/文本 ≤5MB；表头 `code`，可选 `expires_at`/`batch_no`/`remark`）；返回导入报告（成功/重复/非法统计） |
+| GET | `/api/admin/shop/cdk` | CDK 库存/列表（`productId`/`status` 筛选；另返回 `stock` 各商品可用数与 `lowStockThreshold`） |
+| POST | `/api/admin/shop/cdk/{id}/void` | 手动作废**可用** CDK（写审计） |
+| GET | `/api/admin/shop/logs/pay-notify` | 支付通知日志（`outTradeNo`/`result` 筛选） |
+| GET | `/api/admin/shop/logs/cdk-import` | CDK 导入日志（`productId` 筛选） |
+| GET | `/api/admin/shop/logs/audit` | 商城操作审计日志（`action` 筛选；导入/作废/补发/商品编辑） |
+
+- 分页结构统一 `{items, page, pageSize, totalPages, total, hasNext, hasPrev}`，其他模块同款。
+- CDK 状态：`available` 可用 / `allocated` 已分配 / `void` 已作废 / `expired` 已过期；`code` 全局唯一、`order_id` 唯一（一码一单、一单一码），已分配/作废/过期码永不回到可用池；过期判定只看 `expires_at`（北京时间 ISO，导入时已过期的码直接落 `expired`）。
+- 数据库表：`shop_products` / `shop_orders` / `shop_cdk_codes` / `shop_pay_notify_logs` / `shop_cdk_import_logs` / `shop_audit_logs`（金额一律以「分」存整数，时间统一北京时间 naive ISO 字符串）。
+- 回归脚本：`cd backend && python3 tests/test_shop_mvp.py`（临时库 + `TestClient`，33 项断言：签名验签 / 商品 CRUD / 导入去重与过期 / 下单与支付表单 / 通知验签与金额校验 / 幂等 / 待补货与手动补发 / 日志 / 5 并发分配唯一性）。
+
 ## 其他
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
 | GET | `/health` | 健康检查 |
 | GET | `/api/kb/info` | 智能客服元信息（见本文「知识库 / 智能客服」一节） |
-| POST | `/api/kb/chat` | 智能客服流式问答（SSE，两个包络例外之一） |
-| GET | `/api/messages/stream` | 站内信实时推送（SSE，另一个包络例外；见「站内信」一节） |
+| POST | `/api/kb/chat` | 智能客服流式问答（SSE，包络例外之一） |
+| GET | `/api/messages/stream` | 站内信实时推送（SSE，包络例外之一；见「站内信」一节） |
+| GET | `/api/pay/notify` | 商城支付异步通知（纯文本 `success`/`fail`，包络例外之三；见「官网商城」一节） |
 | * | `/api/kb/admin/mcp/*`、`/api/kb/admin/tool-config`、`/api/kb/admin/tool-logs`、`/api/kb/admin/chat-config`、`/api/kb/admin/enabled`、`/api/kb/admin/models` | 智能客服 P1：MCP Server 管理 / 工具白名单 / 内置工具配置 / 调用审计 / 思考强度设置 / 启用开关 / 上游模型列表（见「MCP 扩展」小节） |
 
 ## 图片上传

@@ -42,6 +42,7 @@
 - **生产使用 web 容器**：生产 web 只绑 `127.0.0.1:8090`，由 1panel/OpenResty 按域名反代；镜像由 CI 构建，绝不在服务器跑 Vite（2C2G 会 OOM）。
 - **2026-10-31 容器名从 `announcement-backend` 改为 `xqly-website-backend`**，2026-11-01 起定时任务已改为**镜像内 cron**（`backend/crontab` + `backend/docker-entrypoint.sh`），不再依赖宿主机 `docker exec` + 容器名，因此该改名不会再让定时任务失效。生产服务器部署本仓库时要在 `/opt/xqly-website` 下 `docker compose pull && docker compose up -d --no-build`（**不要带 `--build`**；旧命令 `cd backend && docker compose up` 已失效）；宿主机上遗留的旧 crontab 条目（如有）需清空，避免与镜像内 cron 重复执行；一次性迁移步骤已随过时文档删除，现行验证见 `for-deploy/README.md`「改定时任务」。数据卷路径已同步改为 `./backend/data` 与 `./backend/.env`——与旧 compose（在 `backend/` 下解析 `./data` / `./.env`）指向的**绝对路径相同**，生产直接 up 不会丢库。
 - 生产 `.env` 的 `KB_ASSET_DIR` 由 compose 显式注入 `/app/data/kb-assets`（环境变量优先于 `.env` 文件值），与持久化卷路径一致。
+- 官网商城（2026-12-19 新增）：`backend/.env` 需配置 `PAY_PID` / `PAY_MERCHANT_PRIVATE_KEY` / `PAY_PLATFORM_PUBLIC_KEY` / `PAY_NOTIFY_URL` / `PAY_RETURN_URL`（PEM 多行写单行时用字面量 `\n`），**改后须重启后端进程**（`docker compose up -d --force-recreate xqly-website-backend`）才生效；密钥只存在于服务器 `.env`，禁止进仓库/镜像/前端/日志。`PAY_NOTIFY_URL` 必须是公网 HTTPS 绝对路径且直接命中 `/api/pay/notify`（平台服务器 GET 回调、无登录态/CSRF），`PAY_RETURN_URL` 支持 `{out_trade_no}` 占位符、仅浏览器回跳展示不发货。两份 nginx 配置已把 `shop` 加入 SPA 兜底正则并显式登记该包络例外，改 1panel 站点设置后需回服务器核对（面板会重生 conf，丢手工补的 `try_files` 与 `include proxy/*.conf`）。
 
 ### 生产定时任务（镜像内 cron）
 

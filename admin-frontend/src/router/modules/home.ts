@@ -79,6 +79,47 @@ export default [
           icon: "ep/message-box",
           showLink: true
         }
+      },
+      // 商城 MVP（PRD AR-01~AR-04）：挂到「内容运营」模块，不新增一级菜单
+      {
+        path: "/shop/product/list",
+        name: "ShopProductList",
+        component: () => import("@/views/shop/product.vue"),
+        meta: {
+          title: "商品管理",
+          icon: "ep/goods",
+          showLink: true
+        }
+      },
+      {
+        path: "/shop/order/list",
+        name: "ShopOrderList",
+        component: () => import("@/views/shop/order.vue"),
+        meta: {
+          title: "订单管理",
+          icon: "ep/order",
+          showLink: true
+        }
+      },
+      {
+        path: "/shop/cdk/list",
+        name: "ShopCdkList",
+        component: () => import("@/views/shop/cdk.vue"),
+        meta: {
+          title: "CDK库存",
+          icon: "ep/ticket",
+          showLink: true
+        }
+      },
+      {
+        path: "/shop/log/list",
+        name: "ShopLogList",
+        component: () => import("@/views/shop/logs.vue"),
+        meta: {
+          title: "日志查询",
+          icon: "ep/document",
+          showLink: true
+        }
       }
     ]
   },
