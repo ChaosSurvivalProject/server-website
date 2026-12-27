@@ -732,5 +732,9 @@ select.fx-input {
 
 /* 论坛页底色在深色下用主题背景图（style.css 已叠暗） */
 [data-theme='dark'] .forum-page {
-  background-image: var(--bg-image);
+  /* 不要在此重复铺 var(--bg-image)：--bg-image 是「压暗渐变 + 照片」两层值，
+     在元素上用默认 scroll/auto 平铺会与 body 的 fixed 背景叠加出横向断层。
+     直接透明，统一透出 body 的 fixed + no-repeat 背景即可。 */
+  background-color: transparent;
+  background-image: none;
 }

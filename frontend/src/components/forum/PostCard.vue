@@ -41,14 +41,17 @@
             <img v-if="avatarUrl" :src="avatarUrl" :alt="post.author?.name" @error="onAvatarError" />
             <template v-else>{{ initial }}</template>
           </span>
-          <span class="nm">{{ post.author?.name }}</span>
-          <span v-if="hasBadge" class="post-badges">
-            <UserBadge :badge="post.author?.badge" />
-          </span>
-          <span class="post-meta">
-            <span class="sep">·</span>
-            <span class="post-time">{{ timeText }}</span>
-          </span>
+          <div class="post-author-info">
+            <span class="nm">{{ post.author?.name }}</span>
+            <span v-if="hasBadge" class="post-badges">
+              <UserBadge :badge="post.author?.badge" />
+            </span>
+          </div>
+        </div>
+
+        <div class="post-meta" :title="timeText">
+          <i class="fa-regular fa-clock" aria-hidden="true"></i>
+          <span class="post-time">{{ timeText }}</span>
         </div>
 
         <div class="post-stats">
@@ -200,11 +203,10 @@ export default {
 }
 .post-foot {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-top: 11px;
-  gap: 12px;
-  flex-wrap: wrap;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+  margin-top: 12px;
 }
 .post-author {
   display: flex;
@@ -214,34 +216,63 @@ export default {
   color: var(--fx-text-2);
   min-width: 0;
 }
+.post-author-info {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
+}
 .post-author .nm {
+  min-width: 0;
+  max-width: 140px;
   font-weight: 600;
   color: var(--fx-text-2);
-  max-width: 140px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.post-author .post-meta {
+.post-author .post-badges {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+}
+.post-meta {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-}
-.post-author .sep {
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+  margin-left: 36px;
   color: var(--fx-text-3);
+  font-size: 11.5px;
+}
+.post-meta i {
+  flex: 0 0 auto;
+  font-size: 10px;
+}
+.post-time {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .post-stats {
   display: flex;
-  gap: 16px;
+  justify-content: flex-start;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  max-width: 100%;
+  padding-top: 1px;
   font-size: 12.5px;
   color: var(--fx-text-3);
-  align-items: center;
-  flex: 0 0 auto;
 }
 .post-stats .st {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  white-space: nowrap;
 }
 .thumb {
   width: 98px;
@@ -269,43 +300,28 @@ export default {
     width: 76px;
     height: 76px;
   }
-  .post-stats {
-    gap: 12px;
-  }
-  .post-author .nm {
-    max-width: 90px;
-  }
-  /* 移动端：用户名 / 头衔 / 发布时间不再挤在同一行（FLPR-59）。
-     用 order 把徽章排到「用户名 + 时间」之后，并占满一整行，
-     这样头衔单独一行、位于用户名和三个数据 icon 之间，不再被挤压截断。 */
-  .post-foot {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 8px;
-  }
   .post-author {
-    flex-wrap: wrap;
-    row-gap: 4px;
-    gap: 6px;
-    max-width: 100%;
+    align-items: flex-start;
+  }
+  .post-author-info {
+    align-items: flex-start;
+    row-gap: 3px;
   }
   .post-author .fx-avatar {
     width: 24px;
     height: 24px;
   }
   .post-author .nm {
-    order: 0;
+    max-width: 110px;
   }
-  .post-author .post-meta {
-    order: 1;
-    white-space: nowrap;
+  .post-meta {
+    margin-left: 30px;
+    font-size: 11px;
   }
-  .post-author .post-time {
-    font-size: 12px;
-  }
-  .post-author .post-badges {
-    order: 2;
-    flex: 0 0 100%;
+  .post-stats {
+    justify-content: flex-start;
+    gap: 12px;
+    padding-top: 2px;
   }
 }
 </style>

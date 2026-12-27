@@ -14,8 +14,8 @@
 import { festivalState } from "../utils/festival.js";
 
 /** 飘雪密度上限：按视口宽度自适应，窄屏（手机）明显减少，避免掉帧 */
-const MAX_FLAKES = 110;
-const MIN_FLAKES = 34;
+const MAX_FLAKES = 46;
+const MIN_FLAKES = 18;
 
 export default {
   name: "ChristmasEffects",
@@ -122,7 +122,7 @@ export default {
         sway: Math.random() * 0.7 + 0.2,
         phase: Math.random() * Math.PI * 2,
         swaySpeed: Math.random() * 0.012 + 0.006,
-        alpha: Math.random() * 0.45 + 0.4,
+        alpha: Math.random() * 0.28 + 0.22,
       };
     },
 
@@ -227,14 +227,16 @@ export default {
   max-width: calc(100vw - 180px);
   padding: 7px 16px;
   border-radius: 999px;
-  border: 2px solid var(--xmas-gold, #f6c453);
-  background: color-mix(in srgb, var(--xmas-green, #1b5e20) 88%, #000 12%);
-  color: #fff;
-  font-size: 13px;
+  border: 1px solid color-mix(in srgb, var(--xmas-gold, #f6c453) 65%, transparent);
+  background: rgba(8, 14, 26, 0.88);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  color: #f8fafc;
+  font-size: 12px;
   line-height: 1.4;
   letter-spacing: 0.02em;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28),
-    0 0 18px color-mix(in srgb, var(--xmas-gold, #f6c453) 45%, transparent);
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.36),
+    0 0 14px color-mix(in srgb, var(--xmas-gold, #f6c453) 22%, transparent);
   /* 祝福牌只做开场问候：约 9 秒后自动淡出，避免长期遮住页面正文 */
   animation: xmas-greeting-life 9s ease-in-out forwards;
 }

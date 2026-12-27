@@ -579,22 +579,20 @@ nav {
 }
 
 .nav-icon:hover {
-  color: var(--text-on-brand);
-  border-color: rgba(255, 255, 255, 0.5);
-  /* 半透明白叠在绿色底上：悬浮时边框内区域提亮，与导航栏底色形成层次感 */
-  background-color: rgba(255, 255, 255, 0.12);
+  color: #fff;
+  border-color: color-mix(in srgb, var(--brand) 45%, transparent);
+  background-color: rgba(255, 255, 255, 0.08);
+  box-shadow: 0 0 18px color-mix(in srgb, var(--brand) 18%, transparent);
 }
 
-/* 导航激活状态样式（当前页菜单项：白边框 + 深一档的绿色药丸底，文字/图标保持白色不动）。
-   .active 由 vue-router 自动加（linkActiveClass）；.nav-current 由 isSection() 前缀判定
-   手动加——平级路由（/resources 与 /resources/:slug）不会命中 active，两者样式保持一致。 */
+/* 导航激活状态：品牌色柔光药丸 + 底部能量线 */
 .nav-icon.active,
 .nav-icon.nav-current {
-  color: var(--text-on-brand);
-  font-weight: bold;
-  border-color: var(--text-on-brand);
-  /* 半透明黑叠在导航绿底上：只加深边框内的绿色间隙，与悬浮的提亮底形成明暗层次 */
-  background-color: rgba(0, 0, 0, 0.15);
+  color: #fff;
+  font-weight: 700;
+  border-color: color-mix(in srgb, var(--brand) 55%, transparent);
+  background-color: color-mix(in srgb, var(--brand) 20%, transparent);
+  box-shadow: 0 0 20px color-mix(in srgb, var(--brand) 26%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.14);
 }
 
 /* ── 未登录：登录 / 注册（仅 PC 端，靠右展示） ── */
@@ -996,5 +994,93 @@ nav {
   .mobile-menu {
     display: none !important;
   }
+}
+</style>
+
+<style scoped>
+/* ═══════════════════════════════════════════════════════════════════
+   导航栏视觉打磨 · 2026-12-22
+   在保留全部交互（登录 / 头像 / 消息 / 主题 / 移动菜单）的前提下，
+   把「纯色条」升级为「带渐变的悬浮感导航」，并统一圆角与层级。
+   节日主题下 christmas.css 以更高特异性接管底色，本块只改形状与排版。
+   ═══════════════════════════════════════════════════════════════════ */
+nav {
+  padding: 10px 0;
+  /* 深空玻璃导航：与首屏主视觉同色系，彻底消除「糖果红绿条 + 星空首屏」的割裂感 */
+  --text-on-brand: #f8fafc;
+  background-color: rgba(8, 14, 26, 0.88);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  backdrop-filter: blur(18px) saturate(140%);
+  background-image:
+    radial-gradient(ellipse 45% 140% at 0% 0%, color-mix(in srgb, var(--brand) 22%, transparent), transparent 70%),
+    radial-gradient(ellipse 45% 140% at 100% 0%, rgba(99, 102, 241, 0.18), transparent 70%);
+  border-bottom: 1px solid color-mix(in srgb, var(--brand) 34%, rgba(255, 255, 255, 0.1));
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.32);
+}
+
+.nav-container { min-height: 44px; }
+.logo { gap: 10px; }
+.logo img {
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
+}
+.logo-text {
+  font-size: 17px;
+  font-weight: 800;
+  letter-spacing: 0.3px;
+}
+
+.nav-icon {
+  font-size: 14px;
+  font-weight: 600;
+  padding: 8px 16px;
+  border-radius: 999px;
+}
+.nav-icon:hover,
+.nav-icon.active,
+.nav-icon.nav-current { border-radius: 999px; }
+
+.nav-auth-login {
+  border-radius: 999px;
+  font-size: 14px;
+  font-weight: 700;
+  padding: 8px 18px;
+  border-color: transparent;
+  background: linear-gradient(135deg, var(--brand), var(--brand-hover));
+  color: var(--text-on-brand);
+  box-shadow: 0 6px 20px color-mix(in srgb, var(--brand) 42%, transparent);
+}
+.nav-auth-login:hover {
+  color: var(--text-on-brand);
+  background: linear-gradient(135deg, var(--brand-hover), var(--brand));
+  box-shadow: 0 8px 26px color-mix(in srgb, var(--brand) 55%, transparent);
+}
+
+.nav-avatar-btn { border-radius: 999px; padding-right: 14px; }
+.nav-avatar-img { border-radius: 6px; }
+.mobile-menu-btn { border-radius: 10px; }
+.mobile-menu {
+  border-radius: 0 0 16px 16px;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.26);
+}
+.mobile-nav-links a { padding: 14px 22px; border-radius: 0; }
+
+.mobile-menu {
+  background-color: rgba(8, 14, 26, 0.96);
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
+  border-top: 1px solid color-mix(in srgb, var(--brand) 30%, transparent);
+}
+.mobile-nav-links li { border-bottom-color: rgba(255, 255, 255, 0.08); }
+.mobile-nav-links a:is(.active, .nav-current) {
+  background-color: color-mix(in srgb, var(--brand) 20%, transparent);
+  box-shadow: inset 3px 0 0 var(--brand);
+}
+
+@media (max-width: 768px) {
+  nav { padding: 8px 0; }
+  .logo img { width: 26px; height: 26px; }
+  .logo-text { font-size: 16px; }
 }
 </style>

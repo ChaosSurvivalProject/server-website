@@ -37,57 +37,59 @@ html[data-festival='christmas'] body {
   background-image:
     radial-gradient(
       ellipse 62% 42% at 0% 0%,
-      color-mix(in srgb, var(--xmas-red) 22%, transparent),
+      color-mix(in srgb, var(--xmas-red) 10%, transparent),
       transparent 72%
     ),
     radial-gradient(
       ellipse 62% 42% at 100% 0%,
-      color-mix(in srgb, var(--xmas-green) 26%, transparent),
+      color-mix(in srgb, var(--xmas-green) 12%, transparent),
       transparent 72%
     ),
     var(--bg-image);
+  /* 与 style.css 保持 no-repeat + fixed，避免长页面按视口平铺产生横向断层 */
+  background-repeat: no-repeat;
+  background-size: cover, cover, cover;
+  background-position: center top;
 }
 
-/* ── 顶部导航：红绿渐变 + 白字 + 下沿金色彩灯串 ── */
+/* ── 顶部导航：深空玻璃底 + 圣诞红绿极淡氛围 + 下沿金色彩灯串 ──
+   不再铺满整条红绿渐变（与星空首屏严重割裂），只做克制节日点缀。 */
 html[data-festival='christmas'] #app > nav {
   --text-on-brand: #ffffff;
-  background-color: var(--xmas-red-deep);
-  background-image: linear-gradient(
-    105deg,
-    var(--xmas-red-deep) 0%,
-    var(--xmas-red) 26%,
-    var(--xmas-green) 74%,
-    var(--xmas-green-deep) 100%
-  );
-  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.18);
+  background-color: rgba(8, 14, 26, 0.9);
+  background-image:
+    radial-gradient(ellipse 42% 150% at 0% 0%, color-mix(in srgb, var(--xmas-red) 42%, transparent), transparent 72%),
+    radial-gradient(ellipse 48% 150% at 100% 0%, color-mix(in srgb, var(--xmas-green) 48%, transparent), transparent 72%);
+  border-bottom-color: color-mix(in srgb, var(--xmas-gold) 34%, transparent);
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.36);
 }
 
-/* 彩灯：一条深绿电线 + 两色灯泡交替 + 呼吸闪烁，挂在导航栏下沿 */
+/* 彩灯：细金线 + 小灯珠，呼吸闪烁，挂在导航栏下沿 */
 html[data-festival='christmas'] #app > nav::after {
   content: '';
   position: absolute;
   left: 0;
   right: 0;
-  bottom: -9px;
-  height: 12px;
+  bottom: -7px;
+  height: 9px;
   pointer-events: none;
   background-image:
-    linear-gradient(to bottom, rgba(7, 31, 16, 0.9) 0 2px, transparent 2px),
-    radial-gradient(circle at 6px 5px, var(--xmas-gold) 0 3.4px, transparent 3.8px),
-    radial-gradient(circle at 19px 5px, #ff6b6b 0 3.4px, transparent 3.8px);
-  background-size: 26px 12px;
+    linear-gradient(to bottom, rgba(7, 31, 16, 0.75) 0 1px, transparent 1px),
+    radial-gradient(circle at 8px 4px, var(--xmas-gold) 0 2px, transparent 2.4px),
+    radial-gradient(circle at 24px 4px, #ff6b6b 0 2px, transparent 2.4px);
+  background-size: 32px 9px;
   background-repeat: repeat-x;
-  filter: drop-shadow(0 0 4px color-mix(in srgb, var(--xmas-gold) 70%, transparent));
-  animation: xmas-garland-twinkle 1.8s ease-in-out infinite;
+  filter: drop-shadow(0 0 3px color-mix(in srgb, var(--xmas-gold) 55%, transparent));
+  animation: xmas-garland-twinkle 2.2s ease-in-out infinite;
 }
 
 @keyframes xmas-garland-twinkle {
   0%,
   100% {
-    opacity: 0.55;
+    opacity: 0.3;
   }
   50% {
-    opacity: 1;
+    opacity: 0.72;
   }
 }
 

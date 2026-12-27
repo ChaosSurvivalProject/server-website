@@ -1,6 +1,8 @@
 <template>
   <div id="app">
     <!-- 全站统一导航栏：任何路由都显示（含论坛的详情 / 发帖 / 编辑 / 我的文章） -->
+    <ScrollProgress />
+    <SiteBanner :config="bannerConfig" />
     <NavBar />
     <div>
       <!-- 路由视图，用于渲染不同页面 -->
@@ -60,11 +62,13 @@
 
 <script>
 import NavBar from "./components/NavBar.vue";
+import ScrollProgress from "./components/ScrollProgress.vue";
+import SiteBanner from "./components/SiteBanner.vue";
 import BackToTop from "./components/BackToTop.vue";
 import ChatWidget from "./components/ChatWidget.vue";
 import ChristmasEffects from "./components/ChristmasEffects.vue";
 import ForumToast from "./components/forum/ForumToast.vue";
-import fastRunLogo from "./assets/images/download/logo-white.png";
+import sponsorLogo from "./assets/images/download/logo-white.png";
 import { authAPI, siteConfigAPI } from "./api/api.js";
 import { getToken, setAuth } from "./utils/auth.js";
 import { applySiteBranding } from "./utils/siteBranding.js";
@@ -100,6 +104,8 @@ const FOOTER_DEFAULT_CONFIG = {
 export default {
   name: "App",
   components: {
+    ScrollProgress,
+    SiteBanner,
     NavBar,
     BackToTop,
     ChatWidget,
@@ -110,6 +116,13 @@ export default {
     return {
       // 页脚配置：先落默认值，Home.vue 拉到站点配置后经事件推送覆盖
       footerConfig: JSON.parse(JSON.stringify(FOOTER_DEFAULT_CONFIG)),
+      // 顶部全宽公告横幅：先落默认赛季文案，接口返回后覆盖；可手动关闭
+      bannerConfig: {
+        enabled: true,
+        text: "S1「长夜与残阳」赛季进行中 · 黎明誓约 / 暮夜同盟 常规招募开放",
+        linkText: "查看进服指南",
+        linkUrl: "/wiki/for-new/quick-start/"
+      },
     };
   },
   computed: {
@@ -132,14 +145,14 @@ export default {
      * 赞助商 Logo：配置了 URL 用配置，否则用打包内默认图
      */
     footerLogoImage() {
-      return this.footerConfig.sponsorLogo || fastRunLogo;
+      return this.footerConfig.sponsorLogo || sponsorLogo;
     },
   },
   setup() {
     // 按路由注入 head（title / description / canonical / OG），预渲染时随 HTML 落盘
     useSeoHead()
     // Options API 下模板绑定的静态资源/配置必须经 setup 显式返回
-    return { fastRunLogo, chatWidgetEnabled: McConfig.chatWidget.enabled };
+    return { sponsorLogo, chatWidgetEnabled: McConfig.chatWidget.enabled };
   },
   mounted() {
     // 页脚配置监听：Home.vue 拉到站点配置后推送（事件方式解耦，非首页路由刷新时用默认值）
@@ -152,6 +165,17 @@ export default {
     siteConfigAPI
       .getConfig()
       .then((data) => {
+        // 顶部横幅：沿用后台开关，但强制使用当前赛季文案，避免后台旧的「内测申请」过期文案回潮
+        if (data && data.banner) {
+          this.bannerConfig = {
+            ...this.bannerConfig,
+            ...data.banner,
+            enabled: true,
+            text: "S1「长夜与残阳」赛季进行中 · 黎明誓约 / 暮夜同盟 常规招募开放",
+            linkText: "查看进服指南",
+            linkUrl: "/wiki/for-new/quick-start/"
+          };
+        }
         applySiteBranding(data && data.site);
         // 节日主题（圣诞节）开关：总开关/飘雪/祝福语一次应用，全站生效
         applyFestivalConfig(data && data.festival);
@@ -507,5 +531,59 @@ html {
 /* 移动端优化滚动体验 */
 * {
   -webkit-overflow-scrolling: touch;
+}
+</style>
+
+<style>
+/* ═══════════════════════════════════════════════════════════════════
+   页脚视觉打磨 · 2026-12-22
+   深空渐变 + 细分隔线 + 更克制的文字层级；节日主题下由 christmas.css
+   以更高特异性接管底色，这里只负责排版与质感。
+   ═══════════════════════════════════════════════════════════════════ */
+footer {
+  position: relative;
+  padding: 56px 0 26px;
+  background-color: #0c1424;
+  background-image:
+    radial-gradient(ellipse 60% 100% at 50% 0%, color-mix(in srgb, var(--brand) 18%, transparent), transparent 70%),
+    linear-gradient(180deg, #0c1424, #070b14);
+  border-top: 1px solid color-mix(in srgb, var(--brand) 35%, transparent);
+  color: #cbd5e1;
+}
+
+.footer-row { gap: 40px; flex-wrap: wrap; }
+.footer-nav-col { min-width: 140px; }
+.footer-nav-title {
+  color: #f8fafc;
+  font-size: 12px;
+  letter-spacing: 1.5px;
+  text-transform: uppercase;
+  margin-bottom: 6px;
+}
+.footer-nav-link { color: #94a3b8; font-size: 13px; line-height: 1.9; }
+.footer-nav-link:hover { color: var(--brand-tint-2, #6ee7b7); }
+.footer-info {
+  margin-top: 32px;
+  padding-top: 20px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  color: #64748b;
+  font-size: 12px;
+  line-height: 1.9;
+}
+.footer-logo {
+  height: 32px;
+  width: auto;
+  opacity: 0.88;
+  transition: opacity 0.25s ease, transform 0.25s ease;
+}
+a:hover .footer-logo {
+  opacity: 1;
+  transform: translateY(-1px);
+}
+
+@media (max-width: 768px) {
+  footer { padding: 40px 0 24px; }
+  .footer-row { gap: 28px; }
+  .footer-nav-col { min-width: 120px; }
 }
 </style>

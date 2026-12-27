@@ -18,6 +18,8 @@ import './assets/styles/christmas.css'
 import { initTheme } from './utils/theme.js'
 // 头像加载失败统一回退内置默认图（FLPR-31），各组件只需在 img 上挂 @error="onAvatarError"
 import { onAvatarError } from './utils/avatar.js'
+// 滚动入场动画指令（v-reveal）：元素进入视口时触发，SSR 安全
+import { revealDirective, magneticDirective } from './utils/scrollReveal.js'
 
 // head（title / description / canonical / OG）由 App.vue 里的 useSeoHead() 按路由注入，
 // 构建期随静态 HTML 一起落盘；原先的 shareMeta.js 客户端补标签已并入该模块。
@@ -28,6 +30,8 @@ export const createApp = ViteSSG(
   ({ app, isClient }) => {
     // 全局注入头像兜底方法（与各组件本地 defaultAvatar 导入解耦）
     app.mixin({ methods: { onAvatarError } })
+    app.directive('reveal', revealDirective)
+    app.directive('magnetic', magneticDirective)
     // 首屏主题脚本只依赖 localStorage，SSR 阶段不要碰 DOM/存储
     if (isClient) initTheme()
   }

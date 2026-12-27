@@ -14,7 +14,12 @@
      保留为语义令牌的别名，存量组件无需改一处即可跟随主题。
    ══════════════════════════════════════════════════════════════════ */
 :root {
-  --font-mc: ui-monospace, 'Cascadia Mono', Consolas, Menlo, 'Microsoft YaHei', monospace;
+  /* 正文：现代无衬线（中文优先），兼顾 Windows / macOS / 移动端；
+     等宽字体仅用于代码 / 版本号 / 服务器地址等需要对齐的场景（--font-mono）。
+     原像素/终端风字体栈保留在 --font-mono，避免破坏依赖它的展示位。 */
+  --font-mc: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB',
+    'Microsoft YaHei', 'Noto Sans CJK SC', 'Source Han Sans SC', sans-serif;
+  --font-mono: ui-monospace, 'Cascadia Mono', 'SF Mono', Consolas, Menlo, 'Microsoft YaHei', monospace;
 
   /* 页面与容器 */
   --bg-page: #f0f0f0;
@@ -136,6 +141,9 @@ body {
   line-height: 1.6;
   background-image: var(--bg-image);
   background-size: cover;
+  /* fixed 附着下必须 no-repeat：否则 Chromium 按视口尺寸平铺，长页面每屏出现一条横向断层 */
+  background-repeat: no-repeat;
+  background-position: center top;
   background-attachment: fixed;
   margin: 0;
   padding: 0;
@@ -218,4 +226,69 @@ a:hover::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
   }
+}
+
+/* ── 视觉打磨（2026-12-22 全站美化） ── */
+::selection {
+  background: var(--brand);
+  color: var(--text-on-brand);
+}
+
+h1, h2, h3, h4 {
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+/* 图片默认禁止拖拽出幽灵轮廓，避免误操作破坏卡片布局 */
+img {
+  -webkit-user-drag: none;
+}
+
+/* 让固定背景在长页面上更柔和：浅/深各一层极淡的品牌色氛围 */
+body {
+  background-blend-mode: normal;
+}
+
+/* ── v-reveal 滚动入场（全局指令）：3D 透视抬升 + 错峰 ── */
+.reveal-item {
+  opacity: 0;
+  transform: perspective(1000px) translateY(34px) rotateX(8deg) scale(0.97);
+  transform-origin: center bottom;
+  transition:
+    opacity 0.75s cubic-bezier(0.16, 1, 0.3, 1) var(--reveal-delay, 0ms),
+    transform 0.85s cubic-bezier(0.16, 1, 0.3, 1) var(--reveal-delay, 0ms);
+  will-change: opacity, transform;
+}
+.reveal-item.is-revealed {
+  opacity: 1;
+  transform: none;
+}
+
+/* 卡片列表自动错峰（未显式指定 delay 时生效） */
+.join-us-steps .reveal-item:nth-child(1) { --reveal-delay: 0ms; }
+.join-us-steps .reveal-item:nth-child(2) { --reveal-delay: 90ms; }
+.join-us-steps .reveal-item:nth-child(3) { --reveal-delay: 180ms; }
+.join-us-steps .reveal-item:nth-child(4) { --reveal-delay: 270ms; }
+.join-us-steps .reveal-item:nth-child(5) { --reveal-delay: 360ms; }
+
+/* ── 磁吸按钮（v-magnetic）：光标靠近时轻微吸附，离开回弹 ── */
+.magnetic-btn {
+  transition:
+    transform 0.35s cubic-bezier(0.2, 0.9, 0.25, 1),
+    box-shadow 0.3s ease,
+    background-color 0.3s ease,
+    border-color 0.3s ease;
+  will-change: transform;
+}
+
+/* ── 全站统一强调描边 / 玻璃面板令牌 ── */
+:root {
+  --astral-shell: #0a1120;
+  --astral-line: rgba(255, 255, 255, 0.14);
+  --astral-glass: rgba(10, 17, 32, 0.82);
+}
+[data-theme='dark'] {
+  --astral-shell: #050810;
+  --astral-line: rgba(255, 255, 255, 0.12);
+  --astral-glass: rgba(8, 13, 24, 0.86);
 }

@@ -16,11 +16,26 @@
     </div>
 
     <!-- 横幅区域 -->
-    <div class="home-hero" id="home-hero">
+    <div class="home-hero" id="home-hero" @mousemove="onHeroMove">
+      <!-- 星穹粒子画布 / 极光光团 / 漂浮体素 / 指针光斑：均为纯装饰层，不拦截交互 -->
+      <HeroCanvas />
+      <div class="hero-aurora" aria-hidden="true">
+        <span class="aurora-blob aurora-1"></span>
+        <span class="aurora-blob aurora-2"></span>
+        <span class="aurora-blob aurora-3"></span>
+      </div>
+      <div class="hero-spotlight" aria-hidden="true"></div>
+      <div class="voxel-field" aria-hidden="true">
+        <span class="voxel voxel-a"><i></i><i></i><i></i><i></i><i></i><i></i></span>
+        <span class="voxel voxel-b"><i></i><i></i><i></i><i></i><i></i><i></i></span>
+        <span class="voxel voxel-c"><i></i><i></i><i></i><i></i><i></i><i></i></span>
+      </div>
       <div class="hero-content">
         <div class="hero-left">
           <div class="hero-badge animate-fade-in" style="animation-delay: 0.1s">
+            <span class="hero-live-dot"></span>
             <span class="hero-icon">{{ siteConfig.hero.badgeIcon }}</span>
+            <span class="hero-badge-sep"></span>
             <span class="hero-badge-text">{{ siteConfig.hero.badgeText }}</span>
           </div>
           <h1
@@ -69,30 +84,33 @@
           >
             <button
               href="#join"
-              class="btn btn-primary"
+              class="btn btn-primary btn-shine"
+              v-magnetic
               @click.prevent="scrollToSection('join')"
             >
-              🎮加入服务器
+              <span class="btn-label"><i class="fa-solid fa-gamepad"></i>加入服务器</span>
             </button>
 
             <a :href="wikiUrl" target="_blank">
-              <button class="btn btn-secondary">📖查看文档</button>
+              <button class="btn btn-secondary btn-shine" v-magnetic>
+                <span class="btn-label"><i class="fa-solid fa-book-open"></i>查看文档</span>
+              </button>
             </a>
           </div>
 
           <!-- FLPR-64：统计1/2 由监控接口实时提供，3/4 为版本与阵营的可验证事实；
                名称由「系统管理-网站配置」hero.statNLabel 提供，但标签口径固定为活数据 -->
           <div
-            class="hero-stats animate-slide-in-up"
-            style="animation-delay: 1.3s"
+            class="hero-stats"
+            v-reveal="1300"
           >
             <div class="stat-item">
-              <div class="stat-number">{{ heroStat1Number }}</div>
+              <div class="stat-number" ref="stat1El">{{ heroStat1Number }}</div>
               <div class="stat-label">{{ siteConfig.hero.stat1Label }}</div>
             </div>
             <div class="stat-divider"></div>
             <div class="stat-item">
-              <div class="stat-number">{{ heroStat2Number }}</div>
+              <div class="stat-number" ref="stat2El">{{ heroStat2Number }}</div>
               <div class="stat-label">{{ siteConfig.hero.stat2Label }}</div>
             </div>
             <div class="stat-divider"></div>
@@ -106,6 +124,7 @@
             </div>
           </div>
           <p class="hero-stats-note">在线与延迟来自实时监控接口，未接入时显示「—」，不使用累计自述数字</p>
+          <div class="hero-scroll-cue" aria-hidden="true"><span></span></div>
         </div>
 
         <div class="hero-right">
@@ -118,8 +137,8 @@
             >
           </div>
           <div
-            class="hero-image-container animate-slide-in-right"
-            style="animation-delay: 0.8s"
+            class="hero-image-container"
+            v-reveal="800"
             @click="openBilibiliVideo"
           >
             <img
@@ -154,18 +173,19 @@
     <!-- 阵营海报区：名称/口号/号召语/海报图由「系统管理-网站配置」faction.* 提供，
          enabled=false 时整个区块隐藏 -->
     <section v-if="siteConfig.faction.enabled" class="faction-showcase" id="factions">
-        <h2 class="home-content-title">
+        <h2 class="home-content-title" data-eyebrow="CHOOSE YOUR SIDE" v-reveal>
           选择 <span style="color: var(--brand)">你的阵营</span>
         </h2>
         <p class="home-content-subtitle" style="margin-bottom: 16px">
           黎明誓约与暮夜同盟争夺星穹界的未来——你的立场，决定这个世界的样子
         </p>
         <!-- FLPR-64：过期内测入口撤下，换成当前赛季的常规招募 / 进服指南 -->
-        <a href="/wiki/for-new/quick-start/" class="btn btn-primary faction-beta-btn">
-          ⚔️ 加入当前赛季
+        <a href="/wiki/for-new/quick-start/" class="btn btn-primary faction-beta-btn" v-magnetic>
+          <i class="fa-solid fa-shield-halved"></i> 加入当前赛季
         </a>
+        <div class="faction-cards-wrap">
         <div class="faction-cards">
-          <div class="faction-poster faction-poster-dawn">
+          <div class="faction-poster faction-poster-dawn tilt-card" v-reveal="80" @mousemove="onCardMove" @mouseleave="onCardLeave">
             <img
               :src="dawnPosterImage"
               alt="黎明誓约阵营宣传海报"
@@ -179,7 +199,7 @@
               <p class="faction-poster-call">{{ siteConfig.faction.dawnCall }}</p>
             </div>
           </div>
-          <div class="faction-poster faction-poster-dusk">
+          <div class="faction-poster faction-poster-dusk tilt-card" v-reveal="200" @mousemove="onCardMove" @mouseleave="onCardLeave">
             <img
               :src="duskPosterImage"
               alt="暮夜同盟阵营宣传海报"
@@ -194,18 +214,20 @@
             </div>
           </div>
         </div>
+        <div class="faction-vs" aria-hidden="true"><span>VS</span></div>
+        </div>
       </section>
 
       <section class="why-choose-us" id="features">
         <div class="why-choose-us-content">
-          <h2 class="home-content-title">
+          <h2 class="home-content-title" data-eyebrow="BUILT FOR PLAYERS" v-reveal>
             保障 <span style="color: var(--brand)">完善游戏体验</span>
           </h2>
           <p class="home-content-subtitle">
             从稳定的联机环境到昼夜拉锯的阵营战场，我们致力于提供最佳的游戏体验
           </p>
           <div class="why-choose-us-cards">
-            <div class="why-card">
+            <div class="why-card tilt-card" v-reveal="0" @mousemove="onCardMove" @mouseleave="onCardLeave">
               <div class="why-card-icon blue">
                 <svg
                   width="40"
@@ -228,7 +250,7 @@
                 选用稳定的云厂商，搭配UptimeKuma监控，保证99%的服务在线率，为玩家提供稳定的联机环境
               </p>
             </div>
-            <div class="why-card">
+            <div class="why-card tilt-card" v-reveal="90" @mousemove="onCardMove" @mouseleave="onCardLeave">
               <div class="why-card-icon green">
                 <svg
                   width="40"
@@ -248,7 +270,7 @@
                 使用GrimAC反作弊插件，保障公平的游戏环境。搭配CoreProtect，实现玩家操作的记录，并支持回滚。
               </p>
             </div>
-            <div class="why-card">
+            <div class="why-card tilt-card" v-reveal="180" @mousemove="onCardMove" @mouseleave="onCardLeave">
               <div class="why-card-icon purple">
                 <svg
                   width="40"
@@ -271,7 +293,7 @@
                 友好的玩家社区，定期举办活动，丰富的社交体验
               </p>
             </div>
-            <div class="why-card">
+            <div class="why-card tilt-card" v-reveal="270" @mousemove="onCardMove" @mouseleave="onCardLeave">
               <div class="why-card-icon red">
                 <svg
                   width="40"
@@ -301,14 +323,14 @@
       <!-- 加入方式 -->
       <section class="join-us" id="join-us">
         <div class="join-us-content">
-          <h2 class="home-content-title">
+          <h2 class="home-content-title" data-eyebrow="HOW TO JOIN" v-reveal>
             即刻 <span style="color: var(--brand)">开启冒险旅程</span>
           </h2>
           <p class="home-content-subtitle" id="join">
             只需简单几步，即可开始你的Minecraft冒险之旅
           </p>
           <div class="join-us-steps">
-            <div class="join-step">
+            <div class="join-step tilt-card" v-reveal @mousemove="onCardMove" @mouseleave="onCardLeave">
               <div class="join-step-number">1</div>
               <div class="join-step-icon">
                 <svg
@@ -345,7 +367,7 @@
                 >
               </p>
             </div>
-            <div class="join-step">
+            <div class="join-step tilt-card" v-reveal @mousemove="onCardMove" @mouseleave="onCardLeave">
               <div class="join-step-number">2</div>
               <div class="join-step-icon">
                 <svg
@@ -373,7 +395,7 @@
                 （推荐 1.21.11）；基岩版用最新正式版，无需 Java 启动器
               </p>
             </div>
-            <div class="join-step">
+            <div class="join-step tilt-card" v-reveal @mousemove="onCardMove" @mouseleave="onCardLeave">
               <div class="join-step-number">3</div>
               <div class="join-step-icon">
                 <svg
@@ -403,7 +425,7 @@
                 Java 版进入「多人游戏」；基岩版进入「服务器」页点击添加服务器
               </p>
             </div>
-            <div class="join-step">
+            <div class="join-step tilt-card" v-reveal @mousemove="onCardMove" @mouseleave="onCardLeave">
               <div class="join-step-number">4</div>
               <div class="join-step-icon">
                 <svg
@@ -434,7 +456,7 @@
                 >；基岩版将主机名与端口分两栏填写（冒号后即端口）
               </p>
             </div>
-            <div class="join-step">
+            <div class="join-step tilt-card" v-reveal @mousemove="onCardMove" @mouseleave="onCardLeave">
               <div class="join-step-number">5</div>
               <div class="join-step-icon">
                 <svg
@@ -466,13 +488,13 @@
       <!-- FLPR-63：/wiki/ 落地页集群的静态入口。全部使用真实 <a href>，
            无 JS 也能从首页顺着链接遍历到各指南页（VitePress 已输出静态 HTML）。 -->
       <section class="wiki-landing" id="wiki-guides">
-        <h2 class="home-content-title">
+        <h2 class="home-content-title" data-eyebrow="PLAYER GUIDES" v-reveal>
           完整 <span style="color: var(--brand)">玩家指南</span>
         </h2>
         <p class="home-content-subtitle">
           进服教程、阵营规则、版本支持与架构说明均有纯文字版，无需运行 JavaScript 即可阅读。
         </p>
-        <div class="wiki-landing-links">
+        <div class="wiki-landing-links" v-reveal>
           <a href="/wiki/for-new/quick-start/">进服指南（Java / 基岩并列）</a>
           <a href="/wiki/for-new/versions/">版本与客户端支持范围（1.21.1 ~ 1.21.11）</a>
           <a href="/wiki/for-new/factions/">黎明誓约 / 暮夜同盟阵营规则</a>
@@ -484,25 +506,45 @@
 
       <!-- 玩家社区 -->
       <section class="player-forum" id="forum">
-        <h2 class="home-content-title">
-          分享 <span style="color: var(--brand)">游戏精彩瞬间</span>
+        <h2 class="home-content-title" data-eyebrow="COMMUNITY" v-reveal>
+          社区中心 <span style="color: var(--brand)">热门帖子</span>
         </h2>
         <p class="home-content-subtitle" style="margin-bottom: 30px;">
-          加入我们的玩家社区，与其他玩家互动，分享游戏经验
+          看看玩家们正在热议的内容，加入社区分享你的游戏经验
         </p>
-        <!-- 社区入口：2026-09-27 社区模块上线后由灰色占位改为真实入口，
-             复用本页原有的 .forum-link 绿色样式（与全站主题绿一致） -->
-        <router-link to="/forum" class="forum-link">
-          进入社区讨论 →
-        </router-link>
-        <div class="player-forum-carousel">
-          <ImageCarousel :images="bbsCarouselImages" :interval="4000" style="width: 800px;" />
+
+        <div v-if="homeForumLoading" class="home-forum-status" role="status">
+          <i class="fa-solid fa-spinner fa-spin"></i>热门帖子加载中…
         </div>
+        <div v-else-if="homeForumPosts.length" class="home-forum-grid">
+          <PostCard
+            v-for="(post, pi) in homeForumPosts"
+            :key="post.id"
+            :post="post"
+            class="home-forum-post tilt-card"
+            :tabindex="0"
+            role="link"
+            :aria-label="`查看帖子：${post.title}`"
+            v-reveal="pi * 90"
+            @click="goForumPost"
+            @keyup.enter="goForumPost(post)"
+            @mousemove="onCardMove"
+            @mouseleave="onCardLeave"
+          />
+        </div>
+        <div v-else class="home-forum-status">
+          <i class="fa-regular fa-comments"></i>
+          <span>社区正在等待第一篇热门帖子，欢迎来分享你的故事。</span>
+        </div>
+
+        <router-link to="/forum" class="forum-link" v-magnetic>
+          进入社区讨论 <i class="fa-solid fa-arrow-right"></i>
+        </router-link>
       </section>
 
       <!-- 最新 / 精选资源（资源中心 P1：复用公开列表接口，精选优先、最新补位；仅在有已发布资源时渲染） -->
       <section v-if="homeResources.length" class="home-resources" id="resources">
-        <h2 class="home-content-title">
+        <h2 class="home-content-title" data-eyebrow="RESOURCES" v-reveal>
           最新 <span style="color: var(--brand)">资源</span>
         </h2>
         <p class="home-content-subtitle" style="margin-bottom: 24px">
@@ -510,10 +552,13 @@
         </p>
         <div class="home-res-grid">
           <router-link
-            v-for="r in homeResources"
+            v-for="(r, ri) in homeResources"
             :key="r.id"
             :to="`/resources/${r.slug}`"
-            class="home-res-card"
+            class="home-res-card tilt-card"
+            v-reveal="ri * 90"
+            @mousemove="onCardMove"
+            @mouseleave="onCardLeave"
           >
             <div class="home-res-cover">
               <img v-if="r.coverUrl" :src="r.coverUrl" :alt="r.name" loading="lazy" />
@@ -535,13 +580,13 @@
           </router-link>
         </div>
         <div class="home-res-more">
-          <router-link to="/resources" class="forum-link">进入资源中心 →</router-link>
+          <router-link to="/resources" class="forum-link">进入资源中心 <i class="fa-solid fa-arrow-right"></i></router-link>
         </div>
       </section>
 
       <!-- 服务器地址卡片 -->
       <section class="server-address" id="status">
-        <h2 class="home-content-title">
+        <h2 class="home-content-title" data-eyebrow="LIVE STATUS" v-reveal>
           实时 <span style="color: var(--brand)">查看服务状态</span>
         </h2>
         <p class="home-content-subtitle" id="join" style="margin-bottom: 20px">
@@ -559,8 +604,6 @@
       </section>
     </div>
 
-    <!-- 右侧目录导航 -->
-    <SectionNav />
   </div>
 </template>
 
@@ -569,12 +612,9 @@ import OnlineCounter from "../components/OnlineCounter.vue";
 import ContentCard from "../components/ContentCard.vue";
 import Leaderboard from "../components/Leaderboard.vue";
 import CopyButton from "../components/CopyButton.vue";
-import ImageCarousel from "../components/ImageCarousel.vue";
-import SectionNav from "../components/SectionNav.vue";
-
-import bbs1 from "../assets/images/bbs-1.png";
-import bbs2 from "../assets/images/bbs-2.png";
-import bbs3 from "../assets/images/bbs-3.png";
+import PostCard from "../components/forum/PostCard.vue";
+import HeroCanvas from "../components/HeroCanvas.vue";
+import { animateNumber } from "../utils/scrollReveal.js";
 
 // 必须 import 引入，Vite 才会打包该图片；直接写 /src/ 绝对路径 build 后会 404
 import videoBg from "../assets/images/video-bg.jpg";
@@ -582,7 +622,7 @@ import factionDawnImg from "../assets/images/faction-dawn.jpg";
 import factionDuskImg from "../assets/images/faction-dusk.jpg";
 
 import McConfig from "../config/mc-config.js";
-import { serverConfigAPI, serverMonitorAPI, siteConfigAPI, resourcesAPI } from "../api/api.js";
+import { serverConfigAPI, serverMonitorAPI, siteConfigAPI, resourcesAPI, forumAPI } from "../api/api.js";
 import { parseHighlight } from "../utils/highlight.js";
 import { formatCount, formatRelativeTime } from "../utils/forumFormat.js";
 
@@ -590,7 +630,7 @@ import { formatCount, formatRelativeTime } from "../utils/forumFormat.js";
 // 接口失败/未部署时不开天窗（页面行为与配置功能上线前一致）。
 const HOME_DEFAULT_CONFIG = {
   banner: {
-    enabled: true,
+    enabled: false,
     text: "🔔 S1「长夜与残阳」赛季进行中 · 黎明誓约 / 暮夜同盟 常规招募开放",
     linkText: "查看进服指南",
     linkUrl: "/wiki/for-new/quick-start/",
@@ -660,8 +700,8 @@ export default {
     ContentCard,
     Leaderboard,
     CopyButton,
-    ImageCarousel,
-    SectionNav,
+    PostCard,
+    HeroCanvas,
   },
   data() {
     return {
@@ -669,6 +709,9 @@ export default {
       siteConfig: JSON.parse(JSON.stringify(HOME_DEFAULT_CONFIG)),
       // 首页「最新资源」卡片：精选优先、最新补位，最多 3 张；接口失败保持空数组不渲染区块
       homeResources: [],
+      // 首页社区中心：按浏览量取前三篇已发布帖子，接口失败时显示可操作的空态
+      homeForumPosts: [],
+      homeForumLoading: true,
       // FLPR-64：首屏活数据。null 表示接口未返回/离线，模板显示「—」而不是编造数字。
       liveStats: {
         online: null,
@@ -689,22 +732,7 @@ export default {
       // 阵营宣传海报（import 引入保证打包）
       factionDawnImg,
       factionDuskImg,
-      // 社区轮播默认图（import 引入保证打包；siteConfig.forum.carouselImages 非空时被替换）
-      defaultBbsImages: [
-        {
-          src: bbs1,
-          alt: "玩家论坛图片1"
-        },
-        {
-          src: bbs2,
-          alt: "玩家论坛图片2"
-        },
-        {
-          src: bbs3,
-          alt: "玩家论坛图片3"
-        }
-      ],
-    };
+          };
   },
   computed: {
     /**
@@ -720,21 +748,7 @@ export default {
     heroDescriptionParts() {
       return parseHighlight(this.siteConfig.hero.description);
     },
-    /**
-     * 社区轮播图：配置了每行一个 URL 时用配置，否则用打包内默认图
-     */
-    bbsCarouselImages() {
-      const urls = (this.siteConfig.forum.carouselImages || "")
-        .split("\n")
-        .map((s) => s.trim())
-        .filter(Boolean);
-      if (!urls.length) return this.defaultBbsImages;
-      return urls.map((src, i) => ({ src, alt: `玩家社区图片${i + 1}` }));
-    },
-    /**
-     * 阵营海报图：配置了 URL 用配置（上传接口返回的是相对路径，axios baseURL 已带 /api 需区分处理——
-     * 上传 URL 本身以 /api/ 开头，可直接作 src），否则回退打包内默认海报
-     */
+    /** 首页社区中心直接使用热门帖子接口，不再依赖轮播图配置。 */
     dawnPosterImage() {
       return this.siteConfig.faction.dawnImage || this.factionDawnImg;
     },
@@ -779,7 +793,12 @@ export default {
       return `https://motd.minebbs.com/iframe?ip=${this.serverAddress}&port=${this.serverPort}&stype=auto&dark=false`;
     },
   },
+  watch: {
+    heroStat1Number() { this.$nextTick(() => this.animateStats()); },
+    heroStat2Number() { this.$nextTick(() => this.animateStats()); },
+  },
   mounted() {
+    this.$nextTick(() => this.animateStats());
     // 拉取监控接口的实时在线数据（首屏数字，失败显示「—」不自造数字）
     this.fetchLiveStats();
     // 拉取由后端维护的游戏服务器地址
@@ -788,6 +807,12 @@ export default {
     this.fetchSiteConfig();
     // 拉取首页「最新 / 精选资源」卡片数据
     this.fetchHomeResources();
+    // 拉取社区中心的三篇热门帖子
+    this.fetchHomeForumPosts();
+  },
+  beforeUnmount() {
+    if (this._cancelStat1) this._cancelStat1();
+    if (this._cancelStat2) this._cancelStat2();
   },
   methods: {
     // 模板用到这两个从 forumFormat.js 导入的辅助函数；Options API 不会自动暴露
@@ -808,6 +833,7 @@ export default {
         this.liveStats = {
           online: status === "online" && result.onlinePlayers > 0 ? result.onlinePlayers : null,
           ping: status === "online" && result.ping > 0 ? result.ping : null,
+          // 0 ms 属于监控占位值，不当作真实延迟展示
           maxPlayers: result.maxPlayers || null,
           version: (result.info && result.info.version) || "",
           status
@@ -865,6 +891,26 @@ export default {
       }
     },
     /**
+     * 首页社区中心：按浏览量获取已发布帖子，固定展示前三篇热门内容。
+     * 失败时保留空态，不阻断首页其他模块。
+     */
+    async fetchHomeForumPosts() {
+      this.homeForumLoading = true;
+      try {
+        const data = await forumAPI.getArticles({
+          page: 1,
+          pageSize: 3,
+          sort: "views",
+        });
+        this.homeForumPosts = (data.items || []).slice(0, 3);
+      } catch (err) {
+        console.error("获取首页热门帖子失败:", err);
+        this.homeForumPosts = [];
+      } finally {
+        this.homeForumLoading = false;
+      }
+    },
+    /**
      * 应用站点配置：按区合并到默认值（后端新增字段缺失时仍有兜底）。
      * FLPR-64：首屏四个统计槽位固定为可验证数据口径，后台若仍是旧的
      * 「注册玩家 / 24/7 / 30+ / 6」配置，也强制覆盖为活数据标签，防止过期自述回潮。
@@ -909,19 +955,56 @@ export default {
         stat4Number: "2",
         stat4Label: "对抗阵营"
       });
-      // 过期内测横幅即便后台仍开着，也强制换成当前赛季 / 常规招募入口
-      if (cfg.banner) {
-        Object.assign(cfg.banner, {
-          text: "🔔 S1「长夜与残阳」赛季进行中 · 黎明誓约 / 暮夜同盟 常规招募开放",
-          linkText: "查看进服指南",
-          linkUrl: "/wiki/for-new/quick-start/"
-        });
-      }
+      // 首页首屏横幅已移除：导航与深空主视觉直接衔接，避免多一条蓝色色带割裂画面
+      if (cfg.banner) cfg.banner.enabled = false;
       cfg.hero = hero;
       this.siteConfig = cfg;
       // 页脚配置同步到全局（footer 在 App.vue 渲染，经 provide/inject 传递）
       this.$root.$footerConfig = cfg.footer;
       window.dispatchEvent(new CustomEvent("site-footer-config", { detail: cfg.footer }));
+    },
+    /**
+     * 首屏统计数字滚动：仅对真实数字做 count-up，「—」直接显示。
+     */
+    animateStats() {
+      if (this._cancelStat1) this._cancelStat1();
+      if (this._cancelStat2) this._cancelStat2();
+      const el1 = this.$refs.stat1El;
+      const el2 = this.$refs.stat2El;
+      if (el1) this._cancelStat1 = animateNumber(el1, this.heroStat1Number, 1400);
+      if (el2) this._cancelStat2 = animateNumber(el2, this.liveStats.ping, 1400, ' ms');
+    },
+    /**
+     * 卡片交互：鼠标跟随的光斑 + 轻微 3D 倾斜；纯 CSS 变量驱动，不动 DOM 结构。
+     * 移动端 / 减少动效偏好下由 CSS 关闭，不产生额外开销。
+     */
+    onCardMove(e) {
+      const el = e.currentTarget;
+      const rect = el.getBoundingClientRect();
+      const px = (e.clientX - rect.left) / Math.max(rect.width, 1);
+      const py = (e.clientY - rect.top) / Math.max(rect.height, 1);
+      el.style.setProperty('--mx', `${(px * 100).toFixed(1)}%`);
+      el.style.setProperty('--my', `${(py * 100).toFixed(1)}%`);
+      el.style.setProperty('--rx', `${((0.5 - py) * 7).toFixed(2)}deg`);
+      el.style.setProperty('--ry', `${((px - 0.5) * 7).toFixed(2)}deg`);
+    },
+    onCardLeave(e) {
+      const el = e.currentTarget;
+      el.style.setProperty('--rx', '0deg');
+      el.style.setProperty('--ry', '0deg');
+    },
+    /**
+     * 首屏鼠标视差：把归一化指针位置写成 CSS 变量，驱动前景元素轻微位移。
+     */
+    onHeroMove(e) {
+      const el = e.currentTarget;
+      const rect = el.getBoundingClientRect();
+      const px = (e.clientX - rect.left) / Math.max(rect.width, 1) - 0.5;
+      const py = (e.clientY - rect.top) / Math.max(rect.height, 1) - 0.5;
+      el.style.setProperty('--px', px.toFixed(3));
+      el.style.setProperty('--py', py.toFixed(3));
+      el.style.setProperty('--cx', `${(e.clientX - rect.left).toFixed(0)}px`);
+      el.style.setProperty('--cy', `${(e.clientY - rect.top).toFixed(0)}px`);
     },
     scrollToSection(id) {
       const element = document.getElementById(id);
@@ -931,6 +1014,9 @@ export default {
           behavior: "smooth",
         });
       }
+    },
+    goForumPost(post) {
+      if (post?.id) this.$router.push(`/forum/post/${post.id}`);
     },
     openQQGroupLink() {
       window.open(this.qqGroup.inviteLinkUrl, "_blank");
@@ -1388,6 +1474,45 @@ export default {
   }
 }
 
+/* 首页社区中心：三个热门帖子 */
+.home-forum-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  max-width: 1120px;
+  margin: 0 auto 28px;
+  text-align: left;
+}
+.home-forum-post {
+  min-width: 0;
+  text-align: left;
+  height: 100%;
+}
+.home-forum-post :deep(.post-foot) {
+  align-items: stretch;
+}
+@media (max-width: 900px) and (min-width: 769px) {
+  .home-forum-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.home-forum-status {
+  min-height: 132px;
+  max-width: 1120px;
+  margin: 0 auto 28px;
+  padding: 28px 20px;
+  border: 1px dashed var(--border-soft);
+  border-radius: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: var(--text-2);
+  background: color-mix(in srgb, var(--surface) 82%, transparent);
+}
+.home-forum-status i {
+  color: var(--brand);
+}
 /* 玩家论坛样式 */
 .player-forum {
   padding: 0 20px;
@@ -2166,5 +2291,1071 @@ export default {
 /* 步骤图标：跟随主题色（SVG fill 已改为 currentColor，此处提供颜色来源） */
 .icon {
   color: var(--brand);
+}
+</style>
+
+<style scoped>
+/* ═══════════════════════════════════════════════════════════════════════
+   ASTRAL 视觉重做层 · 2026-12-22
+   目标：从「朴素的 Minecraft 资料站」升级为「有质感的星际游戏社区官网」。
+   - 首屏：沉浸式深空主视觉（极光 + 网格 + 玻璃卡片），强对比、强记忆点
+   - 内容区：通透浅色底 + 大圆角卡片 + 细描边 + 分层阴影
+   - 全部走主题令牌，浅色 / 深色双主题即时切换，不写死单一主题色
+   - 全断点适配，窄屏无横向滚动
+   本块位于原样式之后，同源同权重规则以后者为准，做增量覆盖，不动旧逻辑。
+   ═══════════════════════════════════════════════════════════════════════ */
+
+.home-container {
+  --xq-ink: #0a1020;
+  --xq-ink-2: #131c33;
+  --xq-glow: color-mix(in srgb, var(--brand) 45%, transparent);
+  --xq-glow-strong: color-mix(in srgb, var(--brand) 65%, transparent);
+  --xq-glass-line: rgba(255, 255, 255, 0.14);
+  --xq-glass-text: rgba(226, 232, 240, 0.72);
+  overflow-x: hidden;
+}
+[data-theme='dark'] .home-container {
+  --xq-ink: #050810;
+  --xq-ink-2: #0b1322;
+  --xq-glow: color-mix(in srgb, var(--brand) 55%, transparent);
+  --xq-glow-strong: color-mix(in srgb, var(--brand) 72%, transparent);
+  --xq-glass-line: rgba(255, 255, 255, 0.12);
+  --xq-glass-text: rgba(203, 213, 225, 0.68);
+}
+
+/* ── 赛季横幅：胶囊化 + 渐变 ── */
+.faction-banner-wrap {
+  background: transparent;
+  padding: 18px 0 0;
+}
+.faction-banner {
+  width: min(1080px, 92%);
+  padding: 12px 22px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 999px;
+  background: linear-gradient(110deg, color-mix(in srgb, var(--info) 88%, #4f46e5), var(--info));
+  box-shadow: 0 12px 30px color-mix(in srgb, var(--info) 28%, transparent);
+  font-size: 14px;
+  letter-spacing: 0.2px;
+}
+
+/* ── 首屏：深空主视觉 ── */
+.home-hero {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  padding: 92px 0 72px;
+  background: var(--xq-ink);
+  color: #f8fafc;
+}
+.home-hero::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  /* 旧规则里有 width:50% / right:0，若不显式覆盖会在首屏正中留下一条竖边界 */
+  width: 100%;
+  height: 100%;
+  z-index: -1;
+  background:
+    radial-gradient(ellipse 55% 72% at 10% 6%, color-mix(in srgb, var(--brand) 28%, transparent), transparent 68%),
+    radial-gradient(ellipse 48% 62% at 92% 16%, rgba(99, 102, 241, 0.26), transparent 70%),
+    radial-gradient(ellipse 62% 58% at 68% 100%, rgba(6, 182, 212, 0.16), transparent 72%),
+    linear-gradient(160deg, var(--xq-ink) 0%, var(--xq-ink-2) 52%, var(--xq-ink) 100%);
+}
+.home-hero::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image:
+    linear-gradient(rgba(148, 163, 184, 0.07) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(148, 163, 184, 0.07) 1px, transparent 1px);
+  background-size: 48px 48px;
+  -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.7), transparent 88%);
+  mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.7), transparent 88%);
+}
+.hero-content {
+  display: grid;
+  grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
+  align-items: center;
+  gap: 60px;
+  width: min(1200px, 86%);
+  margin: 0 auto;
+}
+.hero-left,
+.hero-right {
+  max-width: none;
+}
+
+/* 徽章：玻璃药丸 + 呼吸绿点 */
+.hero-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 16px 8px 13px;
+  margin-bottom: 26px;
+  border: 1px solid var(--xq-glass-line);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.2);
+}
+.hero-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #34d399;
+  box-shadow: 0 0 0 4px rgba(52, 211, 153, 0.16), 0 0 12px #34d399;
+  animation: xq-pulse 2s ease-in-out infinite;
+}
+@keyframes xq-pulse {
+  50% { box-shadow: 0 0 0 8px rgba(52, 211, 153, 0), 0 0 14px #34d399; }
+}
+.hero-icon { color: #6ee7b7; font-weight: 700; font-size: 13px; }
+.hero-badge-sep { width: 1px; height: 12px; background: rgba(255, 255, 255, 0.25); }
+.hero-badge-text { color: #cbd5e1; font-size: 13px; }
+
+/* 标题 / 副标题 */
+.hero-title {
+  font-size: clamp(40px, 5vw, 68px);
+  font-weight: 800;
+  line-height: 1.12;
+  letter-spacing: -2px;
+  color: #fff;
+  margin: 0 0 18px;
+  text-shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
+}
+.hero-title span {
+  background: linear-gradient(100deg, #a7f3d0, #34d399 50%, #22d3ee);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  filter: drop-shadow(0 4px 18px rgba(52, 211, 153, 0.35));
+}
+.hero-subtitle {
+  font-size: clamp(18px, 2.1vw, 26px);
+  font-weight: 500;
+  line-height: 1.5;
+  color: var(--xq-glass-text);
+  letter-spacing: -0.3px;
+  margin: 0 0 28px;
+}
+
+/* 特性胶囊 */
+.hero-features { gap: 10px; margin: 0 0 26px; }
+.feature-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 14px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  color: #dbe3ef;
+  font-size: 13px;
+  font-weight: 500;
+}
+.feature-tag::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--brand-tint-2, #6ee7b7);
+}
+.feature-tag:hover {
+  transform: translateY(-2px);
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(110, 231, 183, 0.5);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25);
+}
+
+.hero-description {
+  max-width: 580px;
+  font-size: 15px;
+  line-height: 1.95;
+  color: var(--xq-glass-text);
+  margin: 0 0 34px;
+}
+
+/* 按钮 */
+.hero-buttons { gap: 14px; margin-bottom: 34px; }
+.btn {
+  padding: 14px 28px;
+  border-radius: 12px;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.2px;
+}
+.btn-primary {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--brand) 70%, #22d3ee), var(--brand));
+  color: var(--text-on-brand);
+  border: 1px solid color-mix(in srgb, var(--brand) 55%, white);
+  box-shadow: 0 10px 28px var(--xq-glow), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+.btn-primary:hover {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--brand) 55%, #22d3ee), var(--brand-hover));
+  transform: translateY(-3px);
+  box-shadow: 0 16px 36px var(--xq-glow-strong);
+}
+.btn-secondary {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: #e2e8f0;
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+.btn-secondary:hover {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.4);
+  color: #fff;
+  transform: translateY(-3px);
+}
+
+/* 统计玻璃面板 */
+.hero-stats {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  align-items: center;
+  gap: 0;
+  padding: 22px 8px;
+  margin-bottom: 8px;
+  border: 1px solid var(--xq-glass-line);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.05);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.22);
+}
+.stat-item { padding: 0 6px; }
+.stat-number {
+  font-family: var(--font-mono);
+  font-size: clamp(20px, 2.2vw, 30px);
+  font-weight: 800;
+  letter-spacing: -1px;
+  color: #fff;
+  text-shadow: 0 0 24px var(--xq-glow);
+}
+.stat-label { font-size: 12px; color: rgba(203, 213, 225, 0.62); letter-spacing: 0.3px; }
+/* 统计项改为 4 列网格：竖线改由 stat-item 的左边框承担，
+   避免 .stat-divider 作为独立元素占用网格单元导致折行。 */
+.stat-divider { display: none; }
+.stat-item ~ .stat-item { border-left: 1px solid rgba(255, 255, 255, 0.14); }
+.hero-stats-note {
+  margin: 12px 0 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: rgba(148, 163, 184, 0.58);
+}
+.hero-scroll-cue {
+  position: relative;
+  width: 24px;
+  height: 38px;
+  margin: 30px auto 0;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 999px;
+}
+.hero-scroll-cue span {
+  position: absolute;
+  top: 7px;
+  left: 50%;
+  width: 3px;
+  height: 8px;
+  border-radius: 2px;
+  background: #6ee7b7;
+  animation: xq-scroll 1.8s ease-in-out infinite;
+}
+@keyframes xq-scroll {
+  0%, 100% { opacity: 0.3; transform: translate(-50%, 0); }
+  50% { opacity: 1; transform: translate(-50%, 10px); }
+}
+
+/* 右侧：QQ 胶囊 + 视频封面 */
+.hero-link-container { margin: 0 0 18px; }
+.hero-join-us {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: auto;
+  margin: 0 auto;
+  padding: 9px 20px;
+  border: 1px solid rgba(110, 231, 183, 0.35);
+  border-radius: 999px;
+  background: rgba(52, 211, 153, 0.1);
+  color: #a7f3d0;
+  font-size: 13px;
+  font-weight: 600;
+}
+.hero-join-us::before { display: none; }
+.hero-join-us:hover {
+  background: rgba(52, 211, 153, 0.18);
+  color: #d1fae5;
+  transform: translateY(-2px);
+}
+.hero-image-container {
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 20px;
+  box-shadow: 0 30px 70px rgba(0, 0, 0, 0.45), 0 0 0 6px rgba(255, 255, 255, 0.03);
+  margin-bottom: 0;
+}
+.hero-image,
+.hero-image-overlay { border-radius: 19px; }
+.hero-image-play {
+  width: 84px;
+  height: 84px;
+  background: rgba(255, 255, 255, 0.95);
+  color: #0f766e;
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.4);
+}
+.hero-image-play svg { width: 30px; height: 30px; }
+.hero-image-play:hover { transform: scale(1.08); background: #fff; }
+
+/* ── 内容区 ── */
+.home-content { background: var(--bg-page); padding: 12px 0 24px; }
+.faction-showcase,
+.why-choose-us,
+.join-us,
+.server-address { padding: 72px 0; margin: 0; }
+.home-content-title {
+  position: relative;
+  font-size: clamp(28px, 3.2vw, 42px);
+  font-weight: 800;
+  letter-spacing: -1px;
+  line-height: 1.25;
+  color: var(--text);
+  margin: 0 0 14px;
+  padding-top: 18px;
+}
+.home-content-title::before {
+  content: attr(data-eyebrow);
+  display: block;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 2.5px;
+  color: var(--brand);
+  margin-bottom: 10px;
+}
+.home-content-title::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 44px;
+  height: 3px;
+  border-radius: 3px;
+  background: linear-gradient(90deg, var(--brand), var(--brand-tint-2));
+}
+.home-content-subtitle {
+  max-width: 760px;
+  margin: 0 auto 40px;
+  font-size: 16px;
+  line-height: 1.8;
+  color: var(--text-2);
+}
+
+/* 阵营卡片：图片铺底 + 渐变遮罩 + 文字压层 */
+.faction-cards { max-width: 1080px; gap: 28px; }
+.faction-poster {
+  position: relative;
+  border: none;
+  border-radius: 20px;
+  box-shadow: 0 20px 50px rgba(15, 23, 42, 0.16);
+  transition: transform 0.35s cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 0.35s ease;
+}
+.faction-poster:hover {
+  transform: translateY(-8px);
+  box-shadow: 0 28px 64px rgba(15, 23, 42, 0.24);
+}
+.faction-poster::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  border-radius: 20px;
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.3), transparent 58%);
+}
+.faction-poster-dusk::before {
+  background: linear-gradient(135deg, rgba(124, 58, 237, 0.34), transparent 58%);
+}
+.faction-poster-img {
+  aspect-ratio: 16 / 9;
+  border-bottom: none;
+  transition: transform 0.6s ease;
+}
+.faction-poster:hover .faction-poster-img { transform: scale(1.05); }
+.faction-poster-info {
+  position: absolute;
+  inset: auto 0 0 0;
+  z-index: 2;
+  padding: 64px 26px 26px;
+  text-align: left;
+  color: #fff;
+  background: linear-gradient(to top, rgba(3, 7, 18, 0.95), rgba(3, 7, 18, 0.6) 58%, transparent);
+}
+.faction-poster-name {
+  font-size: 24px;
+  font-weight: 800;
+  margin: 0 0 6px;
+  color: #fff !important;
+}
+.faction-poster-dawn .faction-poster-name i { color: #fbbf24; }
+.faction-poster-dusk .faction-poster-name i { color: #c4b5fd; }
+.faction-poster-slogan { color: rgba(255, 255, 255, 0.78); font-size: 13px; }
+.faction-poster-call { color: #6ee7b7 !important; font-size: 13px; }
+.faction-poster-dusk .faction-poster-call { color: #c4b5fd !important; }
+
+/* 通用卡片升级 */
+.why-card,
+.join-step {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--border-soft);
+  border-radius: 18px;
+  background: var(--surface);
+  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.06);
+}
+.why-card::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background: linear-gradient(90deg, var(--brand), var(--brand-tint-2));
+}
+.why-card:hover,
+.join-step:hover {
+  transform: translateY(-8px);
+  border-color: color-mix(in srgb, var(--brand) 42%, var(--border-soft));
+  box-shadow: 0 22px 50px rgba(15, 23, 42, 0.13);
+}
+.why-card { padding: 36px 28px 32px; }
+.why-card-icon { width: 68px; height: 68px; border-radius: 18px; margin-bottom: 22px; }
+.why-card-title { font-size: 18px; font-weight: 700; margin-bottom: 10px; }
+.why-card-description { font-size: 14px; line-height: 1.75; }
+
+/* 加入步骤 */
+.join-us-steps { gap: 22px; margin: 44px 0 0; }
+.join-step { padding: 32px 22px 28px; }
+.join-step-number {
+  top: -14px;
+  width: 32px;
+  height: 32px;
+  font-size: 14px;
+  background: linear-gradient(135deg, var(--brand), var(--brand-active));
+  box-shadow: 0 6px 16px var(--xq-glow);
+}
+.join-step-icon { width: 64px; height: 64px; border-radius: 18px; }
+
+/* 玩家指南 / 论坛 / 资源 / 状态 */
+.wiki-landing {
+  padding: 40px 32px 44px;
+  margin: 0 20px 40px;
+  border: 1px solid var(--border-soft);
+  border-radius: 22px;
+  background: var(--surface);
+  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.05);
+}
+.wiki-landing-links a {
+  padding: 11px 18px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  font-weight: 500;
+}
+.wiki-landing-links a:hover {
+  background: var(--brand-tint);
+  border-color: var(--brand-tint-2);
+  transform: translateY(-2px);
+  box-shadow: 0 6px 16px color-mix(in srgb, var(--brand) 14%, transparent);
+}
+.player-forum { padding: 40px 20px; margin: 0; }
+.player-forum-carousel { display: flex; justify-content: center; }
+.player-forum-carousel > * { width: 100% !important; max-width: 860px !important; }
+.forum-link {
+  padding: 13px 28px;
+  border-radius: 12px;
+  font-weight: 700;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--brand) 75%, #22d3ee), var(--brand));
+  box-shadow: 0 10px 24px var(--xq-glow);
+}
+.forum-link:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 16px 32px var(--xq-glow-strong);
+}
+.home-resources { padding: 12px 20px 0; margin: 0 20px 40px; }
+.home-res-card { border-radius: 16px; }
+.server-address-text { font-family: var(--font-mono); }
+.server-address { padding-bottom: 80px; }
+.server-address-card {
+  border: 1px solid var(--border-soft);
+  border-radius: 18px;
+  background: var(--surface);
+  box-shadow: 0 14px 40px rgba(15, 23, 42, 0.08);
+}
+
+/* ── 响应式 ── */
+@media (max-width: 992px) {
+  .hero-content {
+    grid-template-columns: 1fr;
+    gap: 44px;
+    width: min(680px, 90%);
+    text-align: center;
+  }
+  .hero-right { max-width: 560px; margin: 0 auto; }
+  .hero-features,
+  .hero-buttons,
+  .hero-stats { justify-content: center; }
+  .hero-description { margin-left: auto; margin-right: auto; }
+  .hero-scroll-cue { display: none; }
+}
+@media (max-width: 768px) {
+  .home-hero { padding: 64px 0 56px; }
+  .hero-content { width: 90%; }
+  .hero-title { font-size: clamp(32px, 8vw, 44px); letter-spacing: -1px; }
+  .hero-subtitle { font-size: 17px; }
+  .hero-description { font-size: 14px; }
+  .hero-stats {
+    grid-template-columns: repeat(2, 1fr);
+    gap: 18px 0;
+    padding: 20px 8px;
+  }
+  .stat-divider { display: none; }
+  .btn { padding: 12px 22px; font-size: 14px; }
+  .hero-buttons { flex-direction: column; align-items: center; }
+  .hero-buttons .btn { width: 100%; max-width: 300px; }
+  .home-content-title { font-size: 28px; }
+  .home-content-subtitle { font-size: 14px; margin-bottom: 32px; }
+  .faction-showcase,
+  .why-choose-us,
+  .join-us,
+  .server-address { padding: 56px 0; }
+  .faction-poster-info { padding: 48px 18px 20px; }
+  .faction-poster-name { font-size: 20px; }
+  .wiki-landing { margin: 0 12px 32px; padding: 30px 18px; }
+  .home-resources { margin: 0 12px 32px; padding: 0; }
+  .home-forum-grid {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+  .home-forum-status {
+    min-height: 108px;
+    padding: 22px 16px;
+    text-align: center;
+  }
+  .home-forum-post :deep(.thumb) {
+    width: 78px;
+    height: 78px;
+  }
+  .home-forum-post :deep(.post-stats) {
+    gap: 10px;
+  }
+}
+
+@media (max-width: 480px) {
+  .hero-badge { font-size: 11px; padding: 7px 12px; }
+  .hero-title { font-size: 30px; }
+  .hero-subtitle { font-size: 16px; }
+  .hero-description { font-size: 13px; }
+  .stat-number { font-size: 20px; }
+  .stat-label { font-size: 11px; }
+}
+</style>
+
+<style scoped>
+/* ═══════════════════════════════════════════════════════════════════════
+   ASTRAL MOTION LAYER · 2026-12-22 第二轮「大胆加特效」
+   - 实时 Canvas 星野 + 流星（HeroCanvas.vue）
+   - 流动极光光团 / 指针聚光 / 漂浮 Minecraft 体素 / 前景视差
+   - 标题流光、按钮扫光与涟漪、状态呼吸灯
+   - 无缝能量跑马灯
+   - 卡片鼠标跟随光斑 + 3D 倾斜 + 扫光边框
+   - 全站滚动入场编排（v-reveal）与数字滚动
+   移动端自动降级：关闭体素/聚光/3D 倾斜，保留核心动效；
+   prefers-reduced-motion 由 style.css 全局压停所有动画。
+   ═══════════════════════════════════════════════════════════════════════ */
+
+/* ── 首屏装饰层 ── */
+.home-hero {
+  --px: 0;
+  --py: 0;
+  --cx: 50%;
+  --cy: 40%;
+  min-height: 92vh;
+  display: flex;
+  align-items: center;
+  padding: 88px 0 76px;
+}
+.hero-aurora {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.aurora-blob {
+  position: absolute;
+  display: block;
+  border-radius: 50%;
+  filter: blur(70px);
+  opacity: 0.42;
+  will-change: transform;
+}
+.aurora-1 {
+  width: 52vw;
+  height: 52vw;
+  max-width: 720px;
+  max-height: 720px;
+  left: -14vw;
+  top: -18vw;
+  background: radial-gradient(circle, color-mix(in srgb, var(--brand) 60%, #22d3ee), transparent 68%);
+  animation: xq-aurora-a 18s ease-in-out infinite alternate;
+}
+.aurora-2 {
+  width: 46vw;
+  height: 46vw;
+  max-width: 640px;
+  max-height: 640px;
+  right: -10vw;
+  top: 4vw;
+  background: radial-gradient(circle, rgba(124, 58, 237, 0.55), transparent 68%);
+  animation: xq-aurora-b 22s ease-in-out infinite alternate;
+}
+.aurora-3 {
+  width: 44vw;
+  height: 30vw;
+  max-width: 620px;
+  left: 28vw;
+  bottom: -16vw;
+  background: radial-gradient(circle, rgba(6, 182, 212, 0.42), transparent 70%);
+  animation: xq-aurora-c 16s ease-in-out infinite alternate;
+}
+@keyframes xq-aurora-a {
+  from { transform: translate3d(0, 0, 0) scale(1); }
+  to { transform: translate3d(8vw, 6vw, 0) scale(1.18); }
+}
+@keyframes xq-aurora-b {
+  from { transform: translate3d(0, 0, 0) scale(1.1); }
+  to { transform: translate3d(-7vw, 8vw, 0) scale(0.92); }
+}
+@keyframes xq-aurora-c {
+  from { transform: translate3d(0, 0, 0) scale(0.95); }
+  to { transform: translate3d(-10vw, -5vw, 0) scale(1.15); }
+}
+
+/* 指针聚光：跟随鼠标的柔和大光晕 */
+.hero-spotlight {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background: radial-gradient(
+    520px circle at var(--cx) var(--cy),
+    color-mix(in srgb, var(--brand) 14%, transparent),
+    transparent 68%
+  );
+  transition: background 0.15s linear;
+}
+
+/* Minecraft 体素：纯 CSS 3D 立方体，缓慢自转漂浮 */
+.voxel-field {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  perspective: 900px;
+}
+.voxel {
+  --s: 24px;
+  position: absolute;
+  width: var(--s);
+  height: var(--s);
+  transform-style: preserve-3d;
+  animation: xq-voxel-spin 14s linear infinite, xq-voxel-float 7s ease-in-out infinite alternate;
+  opacity: 0.55;
+}
+.voxel i {
+  position: absolute;
+  inset: 0;
+  border: 1px solid color-mix(in srgb, var(--brand) 65%, white);
+  background: color-mix(in srgb, var(--brand) 14%, transparent);
+  box-shadow: inset 0 0 12px color-mix(in srgb, var(--brand) 30%, transparent);
+}
+.voxel i:nth-child(1) { transform: translateZ(calc(var(--s) / 2)); }
+.voxel i:nth-child(2) { transform: rotateY(180deg) translateZ(calc(var(--s) / 2)); }
+.voxel i:nth-child(3) { transform: rotateY(90deg) translateZ(calc(var(--s) / 2)); }
+.voxel i:nth-child(4) { transform: rotateY(-90deg) translateZ(calc(var(--s) / 2)); }
+.voxel i:nth-child(5) { transform: rotateX(90deg) translateZ(calc(var(--s) / 2)); }
+.voxel i:nth-child(6) { transform: rotateX(-90deg) translateZ(calc(var(--s) / 2)); }
+.voxel-a { --s: 26px; left: 6%; top: 18%; animation-duration: 16s, 8s; }
+.voxel-b { --s: 16px; right: 8%; bottom: 16%; animation-duration: 12s, 6s; animation-delay: -4s, -2s; }
+.voxel-c { --s: 20px; right: 46%; top: 8%; animation-duration: 19s, 9s; animation-delay: -8s, -3s; opacity: 0.35; }
+@keyframes xq-voxel-spin {
+  from { transform: rotateX(-20deg) rotateY(0deg); }
+  to { transform: rotateX(340deg) rotateY(360deg); }
+}
+@keyframes xq-voxel-float {
+  from { margin-top: -12px; }
+  to { margin-top: 16px; }
+}
+
+/* 前景随指针做轻微视差 */
+.hero-content {
+  z-index: 1;
+  transform: translate3d(calc(var(--px) * -10px), calc(var(--py) * -8px), 0);
+  transition: transform 0.35s ease-out;
+}
+
+/* 呼吸状态灯 + 扩散涟漪 */
+.hero-live-dot { position: relative; }
+.hero-live-dot::after {
+  content: '';
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+  border: 1px solid #34d399;
+  animation: xq-radar 2.2s ease-out infinite;
+}
+@keyframes xq-radar {
+  0% { transform: scale(0.8); opacity: 0.85; }
+  100% { transform: scale(2.8); opacity: 0; }
+}
+
+/* 标题流光：背景缓慢平移 */
+.hero-title span {
+  background-size: 220% auto;
+  animation: xq-title-flow 6s ease-in-out infinite alternate;
+}
+@keyframes xq-title-flow {
+  from { background-position: 0% center; }
+  to { background-position: 100% center; }
+}
+
+/* 按钮扫光 + 按下涟漪 */
+.btn-shine {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+}
+.btn-shine::before {
+  content: '';
+  position: absolute;
+  top: -60%;
+  left: -80%;
+  width: 45%;
+  height: 220%;
+  transform: skewX(-24deg);
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.45), transparent);
+  animation: xq-sweep 4.5s ease-in-out infinite;
+  pointer-events: none;
+}
+.btn-shine::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: 0 0 0 0 color-mix(in srgb, var(--brand) 55%, transparent);
+  opacity: 0;
+  pointer-events: none;
+}
+.btn-shine:active::after {
+  animation: xq-ripple 0.5s ease-out;
+}
+.btn-shine > span { position: relative; z-index: 1; }
+@keyframes xq-sweep {
+  0%, 62% { left: -80%; }
+  100% { left: 140%; }
+}
+@keyframes xq-ripple {
+  from { opacity: 0.7; box-shadow: 0 0 0 0 color-mix(in srgb, var(--brand) 55%, transparent); }
+  to { opacity: 0; box-shadow: 0 0 0 22px transparent; }
+}
+
+/* 统计卡：流光描边 + 数字微发光 */
+.hero-stats {
+  position: relative;
+  border: 1px solid transparent;
+  background:
+    linear-gradient(rgba(10, 16, 32, 0.72), rgba(10, 16, 32, 0.72)) padding-box,
+    linear-gradient(90deg, var(--brand), #22d3ee, #a78bfa, var(--brand)) border-box;
+  animation: xq-panel-glow 8s ease-in-out infinite;
+}
+@keyframes xq-panel-glow {
+  0%, 100% { box-shadow: 0 12px 40px rgba(0, 0, 0, 0.22), 0 0 0 1px rgba(255, 255, 255, 0.06); }
+  50% { box-shadow: 0 12px 40px rgba(0, 0, 0, 0.22), 0 0 26px var(--xq-glow); }
+}
+
+/* 右侧宣传视频：呼吸光环 + 悬浮（动画挂在 img 上，容器交给 v-reveal 入场） */
+.hero-image {
+  animation: xq-float-card 6s ease-in-out infinite;
+}
+@keyframes xq-float-card {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-8px); }
+}
+.hero-image-container:hover .hero-image { animation-play-state: paused; }
+
+/* ── 卡片：鼠标跟随光斑 + 3D 倾斜 + 流光 ── */
+.tilt-card {
+  --mx: 50%;
+  --my: 50%;
+  --rx: 0deg;
+  --ry: 0deg;
+  position: relative;
+  transform-style: preserve-3d;
+  transition:
+    transform 0.35s cubic-bezier(0.2, 0.8, 0.2, 1),
+    box-shadow 0.35s ease,
+    border-color 0.35s ease;
+}
+.tilt-card::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(
+    360px circle at var(--mx) var(--my),
+    color-mix(in srgb, var(--brand) 18%, transparent),
+    transparent 65%
+  );
+  transition: opacity 0.3s ease;
+  z-index: 3;
+}
+.tilt-card.is-revealed:hover {
+  transform: perspective(1000px) rotateX(var(--rx)) rotateY(var(--ry)) translateY(-8px);
+}
+.tilt-card:hover::after { opacity: 1; }
+
+/* 阵营海报 hover 扫光 */
+.faction-poster::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: -60%;
+  width: 40%;
+  height: 100%;
+  transform: skewX(-18deg);
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.24), transparent);
+  pointer-events: none;
+  z-index: 4;
+  transition: left 0.75s ease;
+  opacity: 0;
+}
+.faction-poster:hover::after { left: 130%; opacity: 1; }
+
+/* 板块标题下划线呼吸 */
+.home-content-title::after { animation: xq-bar-pulse 3.2s ease-in-out infinite; }
+@keyframes xq-bar-pulse {
+  0%, 100% { width: 44px; opacity: 0.85; }
+  50% { width: 68px; opacity: 1; box-shadow: 0 0 12px var(--xq-glow); }
+}
+
+/* 优势图标轻浮 */
+.why-card-icon { animation: xq-icon-bob 4s ease-in-out infinite; }
+.why-card:nth-child(2) .why-card-icon { animation-delay: -1s; }
+.why-card:nth-child(3) .why-card-icon { animation-delay: -2s; }
+.why-card:nth-child(4) .why-card-icon { animation-delay: -3s; }
+@keyframes xq-icon-bob {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-5px); }
+}
+
+/* 步骤序号呼吸光环 */
+.join-step-number::after {
+  content: '';
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+  border: 1px solid var(--brand);
+  opacity: 0;
+  animation: xq-step-ring 3s ease-out infinite;
+}
+.join-step:nth-child(2) .join-step-number::after { animation-delay: 0.6s; }
+.join-step:nth-child(3) .join-step-number::after { animation-delay: 1.2s; }
+.join-step:nth-child(4) .join-step-number::after { animation-delay: 1.8s; }
+.join-step:nth-child(5) .join-step-number::after { animation-delay: 2.4s; }
+@keyframes xq-step-ring {
+  0% { transform: scale(0.85); opacity: 0.7; }
+  70%, 100% { transform: scale(1.75); opacity: 0; }
+}
+
+/* ── 移动端降级 ── */
+@media (max-width: 768px) {
+  .home-hero { min-height: auto; padding: 56px 0 48px; }
+  .voxel-field,
+  .hero-spotlight { display: none; }
+  .aurora-blob { filter: blur(48px); opacity: 0.3; }
+  .hero-content { transform: none !important; }
+  .tilt-card.is-revealed:hover { transform: none; }
+  .tilt-card::after { display: none; }
+}
+</style>
+
+<style scoped>
+/* ═══════════════════════════════════════════════════════════════════════
+   ASTRAL UNITY LAYER · 2026-12-25「协调性 + 炫酷交互」总收口
+   解决：糖果导航 / 星空首屏 / 泡泡壁纸内容区 / 像素控件 四套语言打架。
+   统一为「深空玻璃外壳 + 干净星光内容画布 + 品牌霓虹描边」一套系统。
+   ═══════════════════════════════════════════════════════════════════════ */
+
+/* 1) 首屏与横幅无缝衔接，消灭导航下方意外露出的背景照片条 */
+.faction-banner-wrap {
+  background: #0a1120;
+  padding: 16px 0 14px;
+}
+.faction-banner {
+  width: min(1120px, 88%);
+  background: linear-gradient(110deg,
+    color-mix(in srgb, var(--info) 85%, #1d4ed8),
+    color-mix(in srgb, var(--info) 65%, #7c3aed));
+  box-shadow: 0 10px 30px color-mix(in srgb, var(--info) 26%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+.home-hero { padding-top: 64px; }
+
+/* 2) 内容画布：去掉廉价泡泡壁纸，改干净冷调星光网格（浅/深各一套） */
+.home-content {
+  background-color: var(--bg-page);
+  background-image:
+    radial-gradient(ellipse 70% 42% at 50% 0%, color-mix(in srgb, var(--brand) 9%, transparent), transparent 70%),
+    radial-gradient(rgba(100, 116, 139, 0.16) 1px, transparent 1px);
+  background-size: auto, 28px 28px;
+  background-attachment: scroll, scroll;
+}
+[data-theme='dark'] .home-content {
+  background-color: #080d18;
+  background-image:
+    radial-gradient(ellipse 70% 42% at 50% 0%, color-mix(in srgb, var(--brand) 14%, transparent), transparent 70%),
+    radial-gradient(rgba(148, 163, 184, 0.12) 1px, transparent 1px);
+}
+
+/* 3) 节奏收紧：消除巨型空白，让页面有密度与层次 */
+.faction-showcase,
+.why-choose-us,
+.join-us,
+.server-address { padding: 56px 0; }
+.faction-showcase { padding-top: 64px; }
+.home-content-subtitle { margin-bottom: 28px; }
+.home-content-title { margin-bottom: 10px; }
+.faction-beta-btn { margin-bottom: 28px; }
+.join-us-steps { margin-top: 32px; }
+.why-choose-us-cards { margin-top: 28px; }
+.player-forum { padding: 48px 20px; }
+.home-resources { padding: 0 20px; margin-top: 0; }
+.wiki-landing { padding: 34px 28px 38px; margin-bottom: 40px; }
+.server-address { padding-bottom: 64px; }
+
+/* 4) 宽屏不散：内容最大宽度收敛，2547px 下依然饱满 */
+.hero-content { width: min(1360px, 88%); gap: clamp(40px, 5vw, 96px); }
+.hero-left { max-width: 660px; }
+.hero-right { max-width: 540px; }
+.faction-cards-wrap { position: relative; max-width: 1120px; margin: 0 auto; padding: 0 20px; }
+.faction-cards { max-width: none; padding: 0; gap: 28px; }
+.why-choose-us-content,
+.join-us-content { max-width: 1240px; }
+
+/* 5) 阵营 VS 能量徽章：两套海报之间的视觉锚点 */
+.faction-vs {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 58px;
+  height: 58px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(10, 17, 32, 0.92);
+  border: 1px solid color-mix(in srgb, var(--brand) 55%, #f6c453);
+  box-shadow: 0 0 0 6px color-mix(in srgb, var(--brand) 12%, transparent),
+    0 0 32px color-mix(in srgb, var(--brand) 40%, transparent);
+  z-index: 5;
+  pointer-events: none;
+  animation: xq-vs-breathe 3s ease-in-out infinite;
+}
+.faction-vs span {
+  font-size: 15px;
+  font-weight: 900;
+  letter-spacing: 1px;
+  background: linear-gradient(120deg, #fbbf24, #6ee7b7, #c4b5fd);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+@keyframes xq-vs-breathe {
+  0%, 100% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--brand) 10%, transparent), 0 0 24px color-mix(in srgb, var(--brand) 28%, transparent); }
+  50% { box-shadow: 0 0 0 12px color-mix(in srgb, var(--brand) 4%, transparent), 0 0 40px color-mix(in srgb, var(--brand) 52%, transparent); }
+}
+
+/* 6) 卡片光标追踪霓虹描边：沿鼠标位置点亮边缘（比整片光斑更精致） */
+.tilt-card::before {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 1px;
+  background: radial-gradient(240px circle at var(--mx) var(--my),
+    color-mix(in srgb, var(--brand) 85%, #22d3ee), transparent 70%);
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+  opacity: 0;
+  transition: opacity 0.3s ease;
+  pointer-events: none;
+  z-index: 6;
+}
+.tilt-card:hover::before { opacity: 1; }
+.tilt-card::after { opacity: 0.35; }
+.tilt-card:hover::after { opacity: 0.85; }
+
+/* 7) 卡片内部细节：图标底座 + 分割线，提升精致度 */
+.why-card { padding: 34px 26px 30px; }
+.why-card-icon { box-shadow: 0 8px 20px color-mix(in srgb, currentColor 14%, transparent); }
+.why-card-title { position: relative; }
+/* 步骤卡：序号徽章跨在卡片上沿，必须允许溢出，否则会被裁成半圆 */
+.join-step { padding: 36px 20px 26px; overflow: visible; }
+.join-step-number {
+  top: -16px;
+  z-index: 8;
+  border: 3px solid var(--surface);
+  box-shadow: 0 6px 18px var(--xq-glow), 0 0 0 1px color-mix(in srgb, var(--brand) 30%, transparent);
+}
+.join-step-icon { box-shadow: 0 8px 20px color-mix(in srgb, var(--brand) 14%, transparent); }
+
+/* 按钮图标：统一 Font Awesome 矢量图标，替代彩色 emoji（跨平台观感一致） */
+.btn-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+}
+.btn-label i { font-size: 15px; line-height: 1; }
+.faction-beta-btn i,
+.forum-link i { margin-right: 6px; font-size: 14px; }
+.forum-link i { margin-right: 0; margin-left: 6px; }
+
+/* 8) 首页社区帖子卡片沿用论坛 PostCard 的主题令牌与交互。 */
+
+@media (max-width: 768px) {
+  .faction-banner-wrap { padding: 10px 0 8px; }
+  .faction-banner { width: 100%; border-radius: 0; }
+  .home-hero { padding-top: 44px; }
+  .hero-content { width: 90%; }
+  .faction-showcase,
+  .why-choose-us,
+  .join-us,
+  .server-address { padding: 44px 0; }
+  .faction-vs { width: 44px; height: 44px; }
+  .faction-vs span { font-size: 12px; }
+  .player-forum-showcase { padding: 6px; border-radius: 14px; margin-top: 22px; }
+  .tilt-card::before { display: none; }
+  .tilt-card::after { display: none; }
 }
 </style>

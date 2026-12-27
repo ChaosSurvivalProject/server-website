@@ -1,6 +1,6 @@
 <template>
   <nav class="section-nav" v-show="showNav">
-    <div class="section-nav-inner pixel-border">
+    <div class="section-nav-inner">
       <div class="nav-title">目录</div>
       <ul class="nav-list">
         <li
@@ -82,21 +82,24 @@ export default {
 }
 
 .section-nav-inner {
-  background: var(--surface);
-  border: 4px solid var(--border-color, #000);
-  box-shadow: 4px 4px 0 0 var(--border-color, #000);
-  padding: 16px 20px;
-  border-radius: 0;
-  min-width: 120px;
+  background: rgba(10, 17, 32, 0.78);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  backdrop-filter: blur(18px) saturate(140%);
+  border: 1px solid color-mix(in srgb, var(--brand) 25%, rgba(255, 255, 255, 0.12));
+  box-shadow: 0 16px 44px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  padding: 14px 14px 12px;
+  border-radius: 16px;
+  min-width: 132px;
 }
 
 .nav-title {
-  font-size: 14px;
-  font-weight: 700;
-  color: var(--primary-color, #4caf50);
-  margin-bottom: 12px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 2px;
+  color: #6ee7b7;
+  margin-bottom: 10px;
   padding-bottom: 8px;
-  border-bottom: 2px dashed var(--border-color, #000);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
   text-align: center;
 }
 
@@ -107,7 +110,7 @@ export default {
 }
 
 .nav-item {
-  margin-bottom: 4px;
+  margin-bottom: 3px;
 }
 
 .nav-item:last-child {
@@ -115,47 +118,50 @@ export default {
 }
 
 .nav-item a {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 8px;
+  gap: 9px;
+  padding: 7px 10px;
   text-decoration: none;
-  color: var(--text-2);
-  font-size: 13px;
+  color: rgba(226, 232, 240, 0.66);
+  font-size: 12px;
   font-weight: 500;
-  border-radius: 0;
-  transition: all 0.2s ease;
+  border-radius: 9px;
+  transition: all 0.25s cubic-bezier(0.2, 0.8, 0.2, 1);
   cursor: pointer;
 }
 
 .nav-item a:hover {
-  color: var(--primary-color, #4caf50);
-  background: color-mix(in srgb, var(--brand) 8%, transparent);
+  color: #fff;
+  background: rgba(255, 255, 255, 0.07);
 }
 
 .nav-item.active a {
-  color: var(--primary-color, #4caf50);
+  color: #fff;
   font-weight: 700;
-  background: color-mix(in srgb, var(--brand) 12%, transparent);
+  background: color-mix(in srgb, var(--brand) 22%, transparent);
+  box-shadow: inset 2px 0 0 var(--brand), 0 0 16px color-mix(in srgb, var(--brand) 18%, transparent);
 }
 
 .nav-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 0;
-  border: 2px solid var(--border-strong);
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.38);
   background: transparent;
   flex-shrink: 0;
-  transition: all 0.2s ease;
+  transition: all 0.25s ease;
 }
 
 .nav-item.active .nav-dot {
-  border-color: var(--primary-color, #4caf50);
-  background: var(--primary-color, #4caf50);
+  border-color: #6ee7b7;
+  background: #6ee7b7;
+  box-shadow: 0 0 8px #6ee7b7;
 }
 
 .nav-item a:hover .nav-dot {
-  border-color: var(--primary-color, #4caf50);
+  border-color: #6ee7b7;
 }
 
 .nav-label {
