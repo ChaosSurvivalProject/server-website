@@ -170,6 +170,11 @@ body {
   font-family: var(--font-mc);
 }
 
+/* 商城浅色模式遮住全站背景图，深色模式沿用 body 的暗化背景。 */
+:root:not([data-theme='dark']) .shop-page {
+  background-color: var(--bg-page);
+}
+
 /* 全局a标签样式 */
 a {
   text-decoration: none;
