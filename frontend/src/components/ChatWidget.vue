@@ -111,6 +111,7 @@
             <div class="chat-bubble chat-bubble--ai">
               <!-- 块级流式渲染：历史块同 key 复用，动画不重放（非 scoped 样式，见下方） -->
               <div class="chat-content" @click="handleContentClick">
+                <span v-if="!splitMarkdownBlocks" class="chat-plain">{{ msg.raw }}</span>
                 <div
                   v-for="(b, i) in msg.blocks"
                   :key="i"
@@ -120,7 +121,7 @@
                 <span v-if="msg.streaming" class="chat-caret" aria-hidden="true"></span>
               </div>
 
-              <div v-if="msg.streaming && !msg.blocks.length && !hasThinkStep(msg)" class="chat-typing" aria-label="正在输入">
+              <div v-if="msg.streaming && !msg.raw && !hasThinkStep(msg)" class="chat-typing" aria-label="正在输入">
                 <span></span><span></span><span></span>
               </div>
 
@@ -181,7 +182,6 @@
 // 注意：v-html 注入节点缺 data-v 属性，涉及样式一律放下方非 scoped <style> 块；
 // 代码块复制按钮走模板 @click 事件委托（mounted 里 addEventListener 挂不上，踩过）。
 import { chatAPI } from "../api/api.js";
-import { splitMarkdownBlocks } from "../utils/markdown.js";
 import { copyText } from "../utils/clipboard.js";
 import { authState, clearAuth } from "../utils/auth.js";
 import McConfig from "../config/mc-config.js";
@@ -210,6 +210,7 @@ export default {
   data() {
     return {
       open: false,
+      splitMarkdownBlocks: null,
       backendEnabled: true,   // /kb/info enabled=false 时不渲染（mounted 里决定）
       title: McConfig.chatWidget.title || "星驿助手",
       greeting: McConfig.chatWidget.greeting,
@@ -324,8 +325,8 @@ export default {
         // 欢迎语作为一条 AI 消息渲染（不进 history：isGreeting 标记）
         this.messages.push({
           role: "assistant",
-          raw: "",
-          blocks: splitMarkdownBlocks(this.greeting),
+          raw: this.greeting,
+          blocks: this.splitMarkdownBlocks?.(this.greeting) || [],
           steps: [],
           sources: [],
           fallback: false,
@@ -335,6 +336,25 @@ export default {
         });
       }
       this.scrollToBottom();
+      this.loadMarkdown();
+    },
+    async loadMarkdown() {
+      if (this.splitMarkdownBlocks || this._loadingMarkdown) return;
+      this._loadingMarkdown = true;
+      try {
+        const { splitMarkdownBlocks } = await import("../utils/markdown.js");
+        this.splitMarkdownBlocks = splitMarkdownBlocks;
+        // 面板立即可用。以当前消息为准，包含下载期间已收到的流式内容。
+        for (const msg of this.messages) {
+          if (msg.role === "assistant") msg.blocks = splitMarkdownBlocks(msg.raw);
+        }
+        this.scrollToBottom();
+      } catch (err) {
+        // 下载失败时继续用插值显示纯文本，不能把原文直接交给 v-html。
+        console.warn("客服格式化模块加载失败，已显示纯文本", err);
+      } finally {
+        this._loadingMarkdown = false;
+      }
     },
     close() {
       this.open = false;
@@ -525,7 +545,7 @@ export default {
       if (!aiMsg) return;
       const completed = completeIncompleteMarkdown(this._rawAnswer);
       aiMsg.raw = completed;
-      aiMsg.blocks = splitMarkdownBlocks(completed);
+      aiMsg.blocks = this.splitMarkdownBlocks?.(completed) || [];
       if (final) {
         aiMsg.streaming = false;
       }
@@ -545,7 +565,7 @@ export default {
       });
       if (this._rawAnswer) {
         aiMsg.raw = completeIncompleteMarkdown(this._rawAnswer);
-        aiMsg.blocks = splitMarkdownBlocks(aiMsg.raw);
+        aiMsg.blocks = this.splitMarkdownBlocks?.(aiMsg.raw) || [];
       }
       this._rawAnswer = "";
       this._controller = null;
@@ -714,6 +734,10 @@ export default {
   background: var(--primary-color, #4caf50);
   color: var(--text-on-brand);
   border-bottom-right-radius: 4px;
+}
+.chat-plain {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .chat-bubble--ai {
   background: var(--surface);

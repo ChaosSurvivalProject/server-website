@@ -50,6 +50,7 @@ export function useSeoHead() {
 
     return {
       htmlAttrs: { lang: 'zh-CN' },
+      bodyAttrs: { 'data-page': route.name },
       title,
       meta: [
         { name: 'description', content: description },

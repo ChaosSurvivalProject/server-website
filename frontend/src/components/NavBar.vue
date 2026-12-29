@@ -9,7 +9,7 @@
       </div>
 
       <!-- 已登录：站内信按钮（头像左侧）+ 头像（桌面端右缘 / 移动端三横线左侧） -->
-      <div v-if="loggedIn" class="nav-avatar-wrap">
+      <div v-if="showAccount" class="nav-avatar-wrap">
         <!-- 消息中心（前台展示名；模块内部仍叫站内信）：点击打开收件箱弹窗，未读角标实时展示 -->
         <button
           type="button"
@@ -85,7 +85,7 @@
       </div>
 
       <!-- 未登录：登录 / 注册入口（仅 PC 端靠右展示，移动端收进三横线菜单） -->
-      <div v-if="!loggedIn" class="nav-auth-area desktop-menu">
+      <div v-if="!showAccount" class="nav-auth-area desktop-menu">
         <router-link to="/login" class="nav-auth-login"
           ><i class="fa-solid fa-right-to-bracket"></i>登录</router-link
         >
@@ -168,7 +168,7 @@
             >
           </li>
           <!-- 未登录：登录 / 注册入口 -->
-          <template v-if="!loggedIn">
+          <template v-if="!showAccount">
             <li>
               <router-link to="/login" @click="closeMenu()"
                 ><i class="fa-solid fa-right-to-bracket"></i>登录</router-link
@@ -183,16 +183,16 @@
         </ul>
       </div>
     </div>
-
-    <!-- 站内信弹窗 -->
-    <MessagesPopup
-      :visible="showMessagesPopup"
-      :stream-unread="unreadCount"
-      :refresh-signal="messageRefreshSignal"
-      @update:visible="val => { showMessagesPopup = val; }"
-      @read-change="handleMessagesReadChange"
-    />
   </nav>
+
+  <!-- 导航的 backdrop-filter 会将 fixed 弹窗限制在导航栏高度内。 -->
+  <MessagesPopup
+    :visible="showMessagesPopup"
+    :stream-unread="unreadCount"
+    :refresh-signal="messageRefreshSignal"
+    @update:visible="val => { showMessagesPopup = val; }"
+    @read-change="handleMessagesReadChange"
+  />
 </template>
 
 <script>
@@ -210,6 +210,7 @@ export default {
   components: { MessagesPopup, ThemeSwitcher },
   data() {
     return {
+      mountedOnClient: false,
       mobileMenuOpen: false,
       defaultAvatar,
       avatarMenuOpen: false,
@@ -233,6 +234,10 @@ export default {
     /** 全局登录态（reactive，登录/退出即时响应） */
     loggedIn() {
       return !!authState.token;
+    },
+    // 预渲染总是匿名导航。水合完成再切换用户菜单，不影响已登录用户的消息连接。
+    showAccount() {
+      return this.mountedOnClient && this.loggedIn;
     },
     currentUser() {
       return authState.user;
@@ -444,6 +449,7 @@ export default {
     },
   },
   mounted() {
+    this.mountedOnClient = true;
     // 点击头像以外区域时关闭下拉菜单
     document.addEventListener("click", this.closeAvatarMenu);
     // 站内信未读角标：SSE 实时推送；建连失败自动降级 60s 轮询

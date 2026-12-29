@@ -63,12 +63,7 @@ export default {
     }
   },
   watch: {
-    fingerprint: {
-      immediate: true,
-      handler() {
-        this.syncDismissed();
-      }
-    }
+    fingerprint: 'syncDismissed'
   },
   mounted() {
     this.syncDismissed();

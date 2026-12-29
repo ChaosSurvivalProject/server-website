@@ -97,14 +97,19 @@ export const serverConfigAPI = {
   }
 };
 
-// 站点配置API（系统管理-网站配置；首页个性化元素，未配置键由后端回默认值）
+// 首页和根组件挂载时共用同一请求；完成后释放，后续访问仍能取到最新配置。
+let pendingSiteConfig;
 export const siteConfigAPI = {
   /**
    * 公开：首页渲染读取
    * @returns {Promise} - data: {site: {title, name, logo}, banner: {enabled, text, linkText, linkUrl}, hero: {...}, video: {...}, faction: {...}, forum: {carouselImages}, footer: {...}}
    */
   getConfig: () => {
-    return axiosInstance.get('/api/site-config', { silent: true });
+    if (!pendingSiteConfig) {
+      pendingSiteConfig = axiosInstance.get('/api/site-config', { silent: true })
+        .finally(() => { pendingSiteConfig = null; });
+    }
+    return pendingSiteConfig;
   }
 };
 

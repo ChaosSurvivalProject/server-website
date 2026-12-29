@@ -22,7 +22,8 @@
 
             <div class="msg-detail-body">
               <div class="msg-detail-body-title">{{ detailMsg.title }}</div>
-              <div class="msg-detail-body-content" v-html="renderedContent"></div>
+              <div v-if="renderMarkdownContent" class="msg-detail-body-content" v-html="renderedContent"></div>
+              <div v-else class="msg-detail-body-content">{{ detailMsg.content }}</div>
             </div>
 
             <div class="msg-detail-footer">
@@ -125,7 +126,6 @@ import { messagesAPI } from "../api/api.js";
 import { authState } from "../utils/auth.js";
 import { goLogin } from "../utils/forumToast.js";
 import { parseIso } from "../utils/forumFormat.js";
-import { renderMarkdownContent } from "../utils/markdown.js";
 
 const TYPE_LABELS = {
   reply: "回复我的",
@@ -207,7 +207,8 @@ export default {
       content: "",
       createdAt: "",
     });
-    const renderedContent = ref("");
+    const renderMarkdownContent = ref(null);
+    const renderedContent = computed(() => renderMarkdownContent.value?.(detailMsg.content));
 
     function typeLabel(msg) {
       return TYPE_LABELS[msg.type] || msg.type;
@@ -317,8 +318,12 @@ export default {
         detailMsg.title = msg.title || "";
         detailMsg.content = msg.content || "";
         detailMsg.createdAt = msg.createdAt || "";
-        renderedContent.value = renderMarkdownContent(msg.content || "");
         detailVisible.value = true;
+        if (!renderMarkdownContent.value) {
+          import("../utils/markdown.js")
+            .then((md) => { renderMarkdownContent.value = md.renderMarkdownContent; })
+            .catch((err) => console.warn("消息格式化模块加载失败，已显示纯文本", err));
+        }
         return;
       }
       // reply / 评论点赞：直达单条评论详情页，不依赖文章页评论区的分页与 DOM 定位
@@ -434,6 +439,7 @@ export default {
       handleMarkAllRead,
       detailVisible,
       detailMsg,
+      renderMarkdownContent,
       renderedContent,
     };
   },
@@ -448,7 +454,7 @@ export default {
   display: flex;
   justify-content: center;
   align-items: center;
-  z-index: 1200;
+  z-index: 10001; /* 高于回顶及客服悬浮球 */
 }
 .messages-card {
   width: 640px;
@@ -814,6 +820,7 @@ export default {
   line-height: 1.4;
 }
 .msg-detail-body-content {
+  overflow-wrap: anywhere;
   font-size: 14px;
   color: var(--text-2);
 }

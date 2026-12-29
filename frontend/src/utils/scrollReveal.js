@@ -35,16 +35,8 @@ export const revealDirective = {
     if (Number.isFinite(delay) && delay > 0) {
       el.style.setProperty('--reveal-delay', `${delay}ms`);
     }
-    // 首屏元素不依赖 IntersectionObserver 回调（某些浏览器/嵌入环境下可能延迟），
-    // 直接在下一帧标记入场，保证首屏统计与视频卡始终可见并保留错峰动画。
-    const rect = el.getBoundingClientRect();
-    if (rect.top < window.innerHeight * 0.95) {
-      requestAnimationFrame(() => el.classList.add('is-revealed'));
-      return;
-    }
-    const ob = getObserver();
-    if (ob) ob.observe(el);
-    else el.classList.add('is-revealed');
+    // 由浏览器批量判断可见性，避免每次添加 class 后同步读取布局。
+    getObserver().observe(el);
   },
   unmounted(el) {
     if (observer) observer.unobserve(el);
@@ -98,10 +90,15 @@ export function animateNumber(el, target, duration = 1300, suffix = '') {
   }
   const start = performance.now();
   let raf = 0;
+  let previous;
   const step = (now) => {
-    const p = Math.min(1, (now - start) / duration);
+    const p = Math.min(1, Math.max(0, (now - start) / duration));
     const eased = 1 - Math.pow(1 - p, 3);
-    el.textContent = `${Math.round(num * eased)}${suffix}`;
+    const value = Math.round(num * eased);
+    if (value !== previous) {
+      el.textContent = `${value}${suffix}`;
+      previous = value;
+    }
     if (p < 1) raf = requestAnimationFrame(step);
   };
   raf = requestAnimationFrame(step);

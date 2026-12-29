@@ -170,6 +170,11 @@ body {
   font-family: var(--font-mc);
 }
 
+/* 首页自带完整背景，不再下载被主视觉和内容区遮住的全站壁纸。 */
+body[data-page='Home'] {
+  --bg-image: none;
+}
+
 /* 商城浅色模式遮住全站背景图，深色模式沿用 body 的暗化背景。 */
 :root:not([data-theme='dark']) .shop-page {
   background-color: var(--bg-page);
@@ -262,7 +267,6 @@ body {
   transition:
     opacity 0.75s cubic-bezier(0.16, 1, 0.3, 1) var(--reveal-delay, 0ms),
     transform 0.85s cubic-bezier(0.16, 1, 0.3, 1) var(--reveal-delay, 0ms);
-  will-change: opacity, transform;
 }
 .reveal-item.is-revealed {
   opacity: 1;

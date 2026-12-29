@@ -16,50 +16,41 @@
     </div>
 
     <!-- 横幅区域 -->
-    <div class="home-hero" id="home-hero" @mousemove="onHeroMove">
+    <div class="home-hero" id="home-hero" @mousemove="onHeroMove" @mouseleave="onHeroLeave">
       <!-- 星穹粒子画布 / 极光光团 / 漂浮体素 / 指针光斑：均为纯装饰层，不拦截交互 -->
-      <HeroCanvas />
+      <HeroCanvas ref="starfield" />
       <div class="hero-aurora" aria-hidden="true">
         <span class="aurora-blob aurora-1"></span>
         <span class="aurora-blob aurora-2"></span>
         <span class="aurora-blob aurora-3"></span>
       </div>
-      <div class="hero-spotlight" aria-hidden="true"></div>
+      <div ref="spotlight" class="hero-spotlight" aria-hidden="true"></div>
       <div class="voxel-field" aria-hidden="true">
         <span class="voxel voxel-a"><i></i><i></i><i></i><i></i><i></i><i></i></span>
         <span class="voxel voxel-b"><i></i><i></i><i></i><i></i><i></i><i></i></span>
         <span class="voxel voxel-c"><i></i><i></i><i></i><i></i><i></i><i></i></span>
       </div>
-      <div class="hero-content">
+      <div ref="heroContent" class="hero-content">
         <div class="hero-left">
-          <div class="hero-badge animate-fade-in" style="animation-delay: 0.1s">
+          <div class="hero-badge">
             <span class="hero-live-dot"></span>
             <span class="hero-icon">{{ siteConfig.hero.badgeIcon }}</span>
             <span class="hero-badge-sep"></span>
             <span class="hero-badge-text">{{ siteConfig.hero.badgeText }}</span>
           </div>
-          <h1
-            class="hero-title animate-slide-in-left"
-            style="animation-delay: 0.3s"
-          >
+          <h1 class="hero-title">
             <template v-for="(part, i) in heroTitleParts" :key="`ht${i}`">
               <span v-if="part.color" :style="{ color: part.color }">{{ part.text }}</span>
               <template v-else>{{ part.text }}</template>
             </template>
           </h1>
-          <p
-            class="hero-subtitle animate-slide-in-left"
-            style="animation-delay: 0.5s"
-          >
+          <p class="hero-subtitle">
             <template v-for="(part, i) in heroSubtitleParts" :key="`hs${i}`">
               <span v-if="part.color" :style="{ color: part.color }">{{ part.text }}</span>
               <template v-else>{{ part.text }}</template>
             </template>
           </p>
-          <div
-            class="hero-features animate-fade-in"
-            style="animation-delay: 0.7s"
-          >
+          <div class="hero-features">
             <span
               v-for="feature in siteConfig.hero.features"
               :key="feature"
@@ -67,10 +58,7 @@
               >{{ feature }}</span
             >
           </div>
-          <p
-            class="hero-description animate-fade-in"
-            style="animation-delay: 0.9s"
-          >
+          <p class="hero-description">
             <template v-for="(part, i) in heroDescriptionParts" :key="`hd${i}`">
               <span v-if="part.color" :style="{ color: part.color }">{{ part.text }}</span>
               <template v-else>{{ part.text }}</template>
@@ -78,15 +66,12 @@
           </p>
 
           <!-- 按钮区域 -->
-          <div
-            class="hero-buttons animate-slide-in-up"
-            style="animation-delay: 1.1s"
-          >
+          <div class="hero-buttons">
             <button
-              href="#join"
+              type="button"
               class="btn btn-primary btn-shine"
               v-magnetic
-              @click.prevent="scrollToSection('join')"
+              @click="scrollToJoin"
             >
               <span class="btn-label"><i class="fa-solid fa-gamepad"></i>加入服务器</span>
             </button>
@@ -100,10 +85,7 @@
 
           <!-- FLPR-64：统计1/2 由监控接口实时提供，3/4 为版本与阵营的可验证事实；
                名称由「系统管理-网站配置」hero.statNLabel 提供，但标签口径固定为活数据 -->
-          <div
-            class="hero-stats"
-            v-reveal="1300"
-          >
+          <div class="hero-stats">
             <div class="stat-item">
               <div class="stat-number" ref="stat1El">{{ heroStat1Number }}</div>
               <div class="stat-label">{{ siteConfig.hero.stat1Label }}</div>
@@ -128,21 +110,17 @@
         </div>
 
         <div class="hero-right">
-          <div
-            class="hero-link-container animate-slide-in-right"
-            style="animation-delay: 0.5s"
-          >
+          <div class="hero-link-container">
             <a @click="openQQGroupLink" class="hero-join-us feature-tag"
               >想要了解更多？欢迎加入我们的QQ群</a
             >
           </div>
-          <div
-            class="hero-image-container"
-            v-reveal="800"
-            @click="openBilibiliVideo"
-          >
+          <div class="hero-image-container" @click="openBilibiliVideo">
             <img
               :src="videoCoverImage"
+              width="1152"
+              height="648"
+              fetchpriority="high"
               alt="星穹旅驿服务器宣传视频"
               class="hero-image"
             />
@@ -183,13 +161,16 @@
         <a href="/wiki/for-new/quick-start/" class="btn btn-primary faction-beta-btn" v-magnetic>
           <i class="fa-solid fa-shield-halved"></i> 加入当前赛季
         </a>
-        <div class="faction-cards-wrap">
+        <div ref="posterSection" class="faction-cards-wrap">
         <div class="faction-cards">
           <div class="faction-poster faction-poster-dawn tilt-card" v-reveal="80" @mousemove="onCardMove" @mouseleave="onCardLeave">
             <img
-              :src="dawnPosterImage"
+              :src="postersActive ? dawnPosterImage : undefined"
               alt="黎明誓约阵营宣传海报"
               class="faction-poster-img"
+              loading="lazy"
+              decoding="async"
+              fetchpriority="low"
             />
             <div class="faction-poster-info">
               <h3 class="faction-poster-name">
@@ -201,9 +182,12 @@
           </div>
           <div class="faction-poster faction-poster-dusk tilt-card" v-reveal="200" @mousemove="onCardMove" @mouseleave="onCardLeave">
             <img
-              :src="duskPosterImage"
+              :src="postersActive ? duskPosterImage : undefined"
               alt="暮夜同盟阵营宣传海报"
               class="faction-poster-img"
+              loading="lazy"
+              decoding="async"
+              fetchpriority="low"
             />
             <div class="faction-poster-info">
               <h3 class="faction-poster-name">
@@ -321,7 +305,7 @@
       </section>
 
       <!-- 加入方式 -->
-      <section class="join-us" id="join-us">
+      <section ref="joinSection" class="join-us" id="join-us">
         <div class="join-us-content">
           <h2 class="home-content-title" data-eyebrow="HOW TO JOIN" v-reveal>
             即刻 <span style="color: var(--brand)">开启冒险旅程</span>
@@ -505,7 +489,7 @@
       </section>
 
       <!-- 玩家社区 -->
-      <section class="player-forum" id="forum">
+      <section ref="forumSection" class="player-forum" id="forum">
         <h2 class="home-content-title" data-eyebrow="COMMUNITY" v-reveal>
           社区中心 <span style="color: var(--brand)">热门帖子</span>
         </h2>
@@ -513,11 +497,12 @@
           看看玩家们正在热议的内容，加入社区分享你的游戏经验
         </p>
 
-        <div v-if="homeForumLoading" class="home-forum-status" role="status">
-          <i class="fa-solid fa-spinner fa-spin"></i>热门帖子加载中…
+        <div v-if="!homeForumPosts" class="home-forum-grid" role="status" aria-label="热门帖子加载中">
+          <div v-for="n in cardLimit" :key="n" class="feed-placeholder" aria-hidden="true"></div>
         </div>
         <div v-else-if="homeForumPosts.length" class="home-forum-grid">
-          <PostCard
+          <component
+            :is="postCard"
             v-for="(post, pi) in homeForumPosts"
             :key="post.id"
             :post="post"
@@ -542,15 +527,20 @@
         </router-link>
       </section>
 
-      <!-- 最新 / 精选资源（资源中心 P1：复用公开列表接口，精选优先、最新补位；仅在有已发布资源时渲染） -->
-      <section v-if="homeResources.length" class="home-resources" id="resources">
+      <!-- 资源区从预渲染起就占位；请求完成后，只展示已发布资源。 -->
+      <section v-if="!homeResources || homeResources.length" ref="resourcesSection" class="home-resources" id="resources">
         <h2 class="home-content-title" data-eyebrow="RESOURCES" v-reveal>
           最新 <span style="color: var(--brand)">资源</span>
         </h2>
         <p class="home-content-subtitle" style="margin-bottom: 24px">
           本组织自研的模组、插件等资源，文件由 GitHub 托管
         </p>
-        <div class="home-res-grid">
+        <div v-if="!homeResources" class="home-res-grid" role="status" aria-label="最新资源加载中">
+          <div v-for="n in cardLimit" :key="n" class="feed-placeholder" aria-hidden="true">
+            <div class="home-res-cover"></div>
+          </div>
+        </div>
+        <div v-else class="home-res-grid">
           <router-link
             v-for="(r, ri) in homeResources"
             :key="r.id"
@@ -585,22 +575,23 @@
       </section>
 
       <!-- 服务器地址卡片 -->
-      <section class="server-address" id="status">
+      <section ref="statusSection" class="server-address" id="status">
         <h2 class="home-content-title" data-eyebrow="LIVE STATUS" v-reveal>
           实时 <span style="color: var(--brand)">查看服务状态</span>
         </h2>
-        <p class="home-content-subtitle" id="join" style="margin-bottom: 20px">
+        <p class="home-content-subtitle" style="margin-bottom: 20px">
           服务器当前状态，实时更新
         </p>
-        <iframe
-          v-if="motdUrl"
-          id="mc-status-iframe"
-          frameborder="0"
-          width="700"
-          scrolling="no"
-          class="server-address-card"
-          :src="motdUrl"
-        ></iframe>
+        <div v-if="serverConfigLoading || motdUrl" class="server-address-card">
+          <iframe
+            v-if="statusActive && motdUrl"
+            id="mc-status-iframe"
+            title="服务器实时状态"
+            frameborder="0"
+            scrolling="no"
+            :src="motdUrl"
+          ></iframe>
+        </div>
       </section>
     </div>
 
@@ -608,18 +599,15 @@
 </template>
 
 <script>
-import OnlineCounter from "../components/OnlineCounter.vue";
-import ContentCard from "../components/ContentCard.vue";
-import Leaderboard from "../components/Leaderboard.vue";
-import CopyButton from "../components/CopyButton.vue";
-import PostCard from "../components/forum/PostCard.vue";
+import { markRaw } from "vue";
 import HeroCanvas from "../components/HeroCanvas.vue";
 import { animateNumber } from "../utils/scrollReveal.js";
+import { themeState } from "../utils/theme.js";
 
 // 必须 import 引入，Vite 才会打包该图片；直接写 /src/ 绝对路径 build 后会 404
-import videoBg from "../assets/images/video-bg.jpg";
-import factionDawnImg from "../assets/images/faction-dawn.jpg";
-import factionDuskImg from "../assets/images/faction-dusk.jpg";
+import videoBg from "../assets/images/video-bg.webp";
+import factionDawnImg from "../assets/images/faction-dawn.webp";
+import factionDuskImg from "../assets/images/faction-dusk.webp";
 
 import McConfig from "../config/mc-config.js";
 import { serverConfigAPI, serverMonitorAPI, siteConfigAPI, resourcesAPI, forumAPI } from "../api/api.js";
@@ -695,23 +683,19 @@ const HOME_DEFAULT_CONFIG = {
 
 export default {
   name: "Home",
-  components: {
-    OnlineCounter,
-    ContentCard,
-    Leaderboard,
-    CopyButton,
-    PostCard,
-    HeroCanvas,
-  },
+  components: { HeroCanvas },
   data() {
     return {
       // 站点配置（系统管理-网站配置）：挂载后异步拉取覆盖；先落默认值保证首屏不空
       siteConfig: JSON.parse(JSON.stringify(HOME_DEFAULT_CONFIG)),
-      // 首页「最新资源」卡片：精选优先、最新补位，最多 3 张；接口失败保持空数组不渲染区块
-      homeResources: [],
-      // 首页社区中心：按浏览量取前三篇已发布帖子，接口失败时显示可操作的空态
-      homeForumPosts: [],
-      homeForumLoading: true,
+      postersActive: false,
+      statusActive: false,
+      serverConfigLoading: true,
+      // 两个列表均以 null 表示尚未返回，空数组表示已完成但没有可展示的内容。
+      cardLimit: 3,
+      homeResources: null,
+      homeForumPosts: null,
+      postCard: null,
       // FLPR-64：首屏活数据。null 表示接口未返回/离线，模板显示「—」而不是编造数字。
       liveStats: {
         online: null,
@@ -732,7 +716,7 @@ export default {
       // 阵营宣传海报（import 引入保证打包）
       factionDawnImg,
       factionDuskImg,
-          };
+    };
   },
   computed: {
     /**
@@ -748,7 +732,7 @@ export default {
     heroDescriptionParts() {
       return parseHighlight(this.siteConfig.hero.description);
     },
-    /** 首页社区中心直接使用热门帖子接口，不再依赖轮播图配置。 */
+    /** 优先展示后台配置的阵营海报。 */
     dawnPosterImage() {
       return this.siteConfig.faction.dawnImage || this.factionDawnImg;
     },
@@ -761,9 +745,7 @@ export default {
     videoCoverImage() {
       return this.siteConfig.video.cover || this.videoBg;
     },
-    /**
-     * 展示用地址串：serverone.codeyun.com:12000
-     */
+    /** 地址和端口来自监控配置。 */
     serverDisplay() {
       return this.serverAddress ? `${this.serverAddress}:${this.serverPort}` : "";
     },
@@ -790,27 +772,48 @@ export default {
      */
     motdUrl() {
       if (!this.serverAddress) return "";
-      return `https://motd.minebbs.com/iframe?ip=${this.serverAddress}&port=${this.serverPort}&stype=auto&dark=false`;
+      const query = new URLSearchParams({
+        ip: this.serverAddress, port: this.serverPort, stype: "auto", dark: themeState.resolved === "dark",
+      });
+      return `https://motd.minebbs.com/iframe?${query}`;
     },
   },
   watch: {
-    heroStat1Number() { this.$nextTick(() => this.animateStats()); },
-    heroStat2Number() { this.$nextTick(() => this.animateStats()); },
+    // 监控数据一次更新两个数字，等 DOM 更新后只启动一轮动画。
+    liveStats: { handler: "animateStats", flush: "post" },
   },
   mounted() {
-    this.$nextTick(() => this.animateStats());
-    // 拉取监控接口的实时在线数据（首屏数字，失败显示「—」不自造数字）
-    this.fetchLiveStats();
-    // 拉取由后端维护的游戏服务器地址
-    this.fetchServerConfig();
-    // 拉取站点配置（系统管理-网站配置）
+    this._pointerMotion = window.matchMedia(
+      "(min-width: 769px) and (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)"
+    );
     this.fetchSiteConfig();
-    // 拉取首页「最新 / 精选资源」卡片数据
-    this.fetchHomeResources();
-    // 拉取社区中心的三篇热门帖子
-    this.fetchHomeForumPosts();
+    this.fetchLiveStats();
+    this.fetchServerConfig();
+
+    // 浏览器原生 lazy 可能提前数屏下载；按目标区块的实际位置分别触发一次。
+    this._lazyObservers = [];
+    const whenNear = (element, margin, load) => {
+      if (!element || !("IntersectionObserver" in window)) {
+        load();
+        return;
+      }
+      const observer = new IntersectionObserver((entries) => {
+        if (!entries.some(entry => entry.isIntersecting)) return;
+        observer.disconnect();
+        load();
+      }, { rootMargin: `${margin}px 0px` });
+      observer.observe(element);
+      this._lazyObservers.push(observer);
+    };
+    whenNear(this.$refs.posterSection, 280, () => { this.postersActive = true; });
+    // 窄屏两组卡片可能相隔数屏，直接跳到资源区时不一定经过社区。
+    whenNear(this.$refs.forumSection, 900, this.fetchHomeForumPosts);
+    whenNear(this.$refs.resourcesSection, 900, this.fetchHomeResources);
+    whenNear(this.$refs.statusSection, 320, () => { this.statusActive = true; });
   },
   beforeUnmount() {
+    this._lazyObservers.forEach(observer => observer.disconnect());
+    if (this._heroFrame) cancelAnimationFrame(this._heroFrame);
     if (this._cancelStat1) this._cancelStat1();
     if (this._cancelStat2) this._cancelStat2();
   },
@@ -857,6 +860,8 @@ export default {
         }
       } catch (err) {
         console.error("获取服务器配置失败:", err);
+      } finally {
+        this.serverConfigLoading = false;
       }
     },
     /**
@@ -870,12 +875,35 @@ export default {
         console.error("获取站点配置失败:", err);
       }
     },
+    async showCards(apply) {
+      const status = this.$refs.statusSection;
+      if (!status) return;
+      // 平滑滚动仍会去旧坐标。等滚动停下再替换骨架，连续手动滚动最多等半秒。
+      const deadline = performance.now() + 500;
+      let y;
+      do {
+        y = window.scrollY;
+        await new Promise(requestAnimationFrame);
+      } while (status.isConnected && window.scrollY !== y && performance.now() < deadline);
+      if (!status.isConnected) return;
+
+      // 列表不足三张或整个区块消失时，原生滚动锚点可能也被移除。
+      // 仅用户已停在状态区或更下方时，补偿浏览器未自动抵消的位移。
+      const top = status.getBoundingClientRect().top;
+      apply();
+      if (y !== window.scrollY || top > window.innerHeight / 2) return;
+      await this.$nextTick();
+      if (!status.isConnected) return;
+      const shift = status.getBoundingClientRect().top - top;
+      if (Math.abs(shift) > 1) window.scrollBy({ top: shift, behavior: "instant" });
+    },
     /**
      * 首页「最新 / 精选资源」卡片（资源中心 P1）：复用公开列表接口
      * GET /api/resources?sort=updated_desc，取前 6 个再按「精选优先、最新补位」
      * 排出前 3 张卡片；失败静默（区块不渲染），不打扰首屏。
      */
     async fetchHomeResources() {
+      let cards = [];
       try {
         const data = await resourcesAPI.getResources({
           sort: "updated_desc",
@@ -885,30 +913,34 @@ export default {
         const items = data.items || [];
         const featured = items.filter((r) => r.featured);
         const rest = items.filter((r) => !r.featured);
-        this.homeResources = [...featured, ...rest].slice(0, 3);
+        cards = [...featured, ...rest].slice(0, this.cardLimit);
       } catch (err) {
         console.error("获取首页资源卡片失败:", err);
       }
+      await this.showCards(() => { this.homeResources = cards; });
     },
     /**
      * 首页社区中心：按浏览量获取已发布帖子，固定展示前三篇热门内容。
      * 失败时保留空态，不阻断首页其他模块。
      */
     async fetchHomeForumPosts() {
-      this.homeForumLoading = true;
+      let posts = [];
+      let card = null;
       try {
-        const data = await forumAPI.getArticles({
-          page: 1,
-          pageSize: 3,
-          sort: "views",
-        });
-        this.homeForumPosts = (data.items || []).slice(0, 3);
+        // 卡片、徽章及样式不进首页入口；与数据并行加载，就绪后再一起替换骨架。
+        const [data, module] = await Promise.all([
+          forumAPI.getArticles({ page: 1, pageSize: this.cardLimit, sort: "views" }),
+          import("../components/forum/PostCard.vue"),
+        ]);
+        card = markRaw(module.default);
+        posts = (data.items || []).slice(0, this.cardLimit);
       } catch (err) {
         console.error("获取首页热门帖子失败:", err);
-        this.homeForumPosts = [];
-      } finally {
-        this.homeForumLoading = false;
       }
+      await this.showCards(() => {
+        this.postCard = card;
+        this.homeForumPosts = posts;
+      });
     },
     /**
      * 应用站点配置：按区合并到默认值（后端新增字段缺失时仍有兜底）。
@@ -916,7 +948,8 @@ export default {
      * 「注册玩家 / 24/7 / 30+ / 6」配置，也强制覆盖为活数据标签，防止过期自述回潮。
      */
     applySiteConfig(data) {
-      const cfg = { ...JSON.parse(JSON.stringify(HOME_DEFAULT_CONFIG)), ...data };
+      // 与 App 共用响应，首页只在自己的副本上转换字段。
+      const cfg = JSON.parse(JSON.stringify({ ...HOME_DEFAULT_CONFIG, ...data }));
       // hero.features 后端存的是每行一个的字符串，这里转数组
       if (typeof cfg.hero.features === "string") {
         cfg.hero.features = cfg.hero.features
@@ -976,9 +1009,10 @@ export default {
     },
     /**
      * 卡片交互：鼠标跟随的光斑 + 轻微 3D 倾斜；纯 CSS 变量驱动，不动 DOM 结构。
-     * 移动端 / 减少动效偏好下由 CSS 关闭，不产生额外开销。
+     * 移动端 / 减少动效偏好下跳过布局读取。
      */
     onCardMove(e) {
+      if (!this._pointerMotion.matches) return;
       const el = e.currentTarget;
       const rect = el.getBoundingClientRect();
       const px = (e.clientX - rect.left) / Math.max(rect.width, 1);
@@ -993,27 +1027,34 @@ export default {
       el.style.setProperty('--rx', '0deg');
       el.style.setProperty('--ry', '0deg');
     },
-    /**
-     * 首屏鼠标视差：把归一化指针位置写成 CSS 变量，驱动前景元素轻微位移。
-     */
-    onHeroMove(e) {
-      const el = e.currentTarget;
-      const rect = el.getBoundingClientRect();
-      const px = (e.clientX - rect.left) / Math.max(rect.width, 1) - 0.5;
-      const py = (e.clientY - rect.top) / Math.max(rect.height, 1) - 0.5;
-      el.style.setProperty('--px', px.toFixed(3));
-      el.style.setProperty('--py', py.toFixed(3));
-      el.style.setProperty('--cx', `${(e.clientX - rect.left).toFixed(0)}px`);
-      el.style.setProperty('--cy', `${(e.clientY - rect.top).toFixed(0)}px`);
+    // 三个图层共用一次布局读取，只平移光斑和前景，不重绘整块渐变。
+    onHeroMove({ currentTarget, clientX, clientY }) {
+      if (!this._pointerMotion.matches || this._heroFrame) return;
+      this._heroFrame = requestAnimationFrame(() => {
+        this._heroFrame = 0;
+        const rect = currentTarget.getBoundingClientRect();
+        const x = clientX - rect.left;
+        const y = clientY - rect.top;
+        const px = x / rect.width - 0.5;
+        const py = y / rect.height - 0.5;
+        this.$refs.starfield.movePointer(x, y, px, py);
+        this.$refs.spotlight.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+        this.$refs.heroContent.style.transform = `translate3d(${-10 * px}px, ${-8 * py}px, 0)`;
+      });
     },
-    scrollToSection(id) {
-      const element = document.getElementById(id);
-      if (element) {
-        window.scrollTo({
-          top: element.offsetTop + 600,
-          behavior: "smooth",
-        });
-      }
+    onHeroLeave() {
+      cancelAnimationFrame(this._heroFrame);
+      this._heroFrame = 0;
+      this.$refs.starfield.clearPointer();
+      this.$refs.spotlight.style.transform = '';
+      this.$refs.heroContent.style.transform = '';
+    },
+    scrollToJoin() {
+      const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      // 上层有 overflow:hidden，部分浏览器的 scrollIntoView 会忽略滚动边距。
+      const navHeight = document.querySelector('#app > nav')?.offsetHeight || 0;
+      const top = window.scrollY + this.$refs.joinSection.getBoundingClientRect().top - navHeight;
+      window.scrollTo({ top, behavior: reduced ? "instant" : "smooth" });
     },
     goForumPost(post) {
       if (post?.id) this.$router.push(`/forum/post/${post.id}`);
@@ -1029,71 +1070,12 @@ export default {
 </script>
 
 <style scoped>
-/* 这里可以添加Home组件特有的样式 */
-
-/* 动画样式 */
-@keyframes fadeIn {
-  from {
-    opacity: 0;
-    transform: translateY(20px);
+/* 预渲染内容从第一帧就可读，不在客户端挂载时隐藏后重新入场。 */
+@media (prefers-reduced-motion: no-preference) {
+  .hero-left, .hero-right { animation: hero-enter 0.35s ease-out; }
+  @keyframes hero-enter {
+    from { opacity: 0.8; transform: translateY(8px); }
   }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-@keyframes slideInLeft {
-  from {
-    opacity: 0;
-    transform: translateX(-50px);
-  }
-  to {
-    opacity: 1;
-    transform: translateX(0);
-  }
-}
-
-@keyframes slideInRight {
-  from {
-    opacity: 0;
-    transform: translateX(50px);
-  }
-  to {
-    opacity: 1;
-    transform: translateX(0);
-  }
-}
-
-@keyframes slideInUp {
-  from {
-    opacity: 0;
-    transform: translateY(50px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-.animate-fade-in {
-  animation: fadeIn 0.8s ease forwards;
-  opacity: 0;
-}
-
-.animate-slide-in-left {
-  animation: slideInLeft 0.8s ease forwards;
-  opacity: 0;
-}
-
-.animate-slide-in-right {
-  animation: slideInRight 0.8s ease forwards;
-  opacity: 0;
-}
-
-.animate-slide-in-up {
-  animation: slideInUp 0.8s ease forwards;
-  opacity: 0;
 }
 
 .home-container {
@@ -1394,9 +1376,16 @@ export default {
 
 /* 服务器地址卡片 */
 .server-address-card {
-  max-width: 100%;
-  min-height: 450px;
+  width: min(700px, 100%);
+  height: 450px;
+  margin: 0 auto;
+  overflow: hidden;
   border-radius: 12px;
+}
+.server-address-card iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
 }
 
 .server-address-icon {
@@ -1473,6 +1462,27 @@ export default {
     align-items: stretch;
   }
 }
+
+/* 预渲染与加载时沿用真实网格的列数、间距和封面比例，避免直跳状态区时整屏移位。
+   只估算骨架的文字高度，不限制实际卡片换行。 */
+.feed-placeholder {
+  overflow: hidden;
+  border: 1px solid var(--border-soft);
+  border-radius: 16px;
+  background: var(--surface);
+}
+.feed-placeholder::after {
+  content: "";
+  display: block;
+  height: 128px;
+  margin: 0 16px;
+  background:
+    linear-gradient(var(--border-soft) 0 0) left 18px / 58% 16px,
+    linear-gradient(var(--surface-3) 0 0) left 50px / 100% 12px,
+    linear-gradient(var(--surface-3) 0 0) left 72px / 80% 12px;
+  background-repeat: no-repeat;
+}
+.home-forum-grid .feed-placeholder { min-height: 256px; }
 
 /* 首页社区中心：三个热门帖子 */
 .home-forum-grid {
@@ -1557,6 +1567,9 @@ export default {
   background: var(--surface-3);
 }
 .home-res-cover img {
+  /* 不让不同尺寸的原图撑开 16:7 的封面。 */
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
@@ -1701,12 +1714,6 @@ export default {
   }
 
   .join-step {
-    padding: 25px 20px;
-  }
-
-  .server-address-card {
-    flex-direction: column;
-    text-align: center;
     padding: 25px 20px;
   }
 
@@ -2254,10 +2261,7 @@ export default {
   }
 
   /* 服务器地址卡片 */
-  .server-address-card {
-    max-width: 100%;
-    min-height: 750px;
-  }
+  .server-address-card { height: 750px; }
 }
 
 @media (max-width: 480px) {
@@ -2398,8 +2402,6 @@ export default {
   border: 1px solid var(--xq-glass-line);
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.07);
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
   box-shadow: 0 6px 22px rgba(0, 0, 0, 0.2);
 }
 .hero-live-dot {
@@ -2408,10 +2410,6 @@ export default {
   border-radius: 50%;
   background: #34d399;
   box-shadow: 0 0 0 4px rgba(52, 211, 153, 0.16), 0 0 12px #34d399;
-  animation: xq-pulse 2s ease-in-out infinite;
-}
-@keyframes xq-pulse {
-  50% { box-shadow: 0 0 0 8px rgba(52, 211, 153, 0), 0 0 14px #34d399; }
 }
 .hero-icon { color: #6ee7b7; font-weight: 700; font-size: 13px; }
 .hero-badge-sep { width: 1px; height: 12px; background: rgba(255, 255, 255, 0.25); }
@@ -2453,8 +2451,6 @@ export default {
   border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.06);
-  -webkit-backdrop-filter: blur(8px);
-  backdrop-filter: blur(8px);
   color: #dbe3ef;
   font-size: 13px;
   font-weight: 500;
@@ -2505,8 +2501,6 @@ export default {
   background: rgba(255, 255, 255, 0.06);
   border: 1px solid rgba(255, 255, 255, 0.22);
   color: #e2e8f0;
-  -webkit-backdrop-filter: blur(8px);
-  backdrop-filter: blur(8px);
 }
 .btn-secondary:hover {
   background: rgba(255, 255, 255, 0.14);
@@ -2526,8 +2520,6 @@ export default {
   border: 1px solid var(--xq-glass-line);
   border-radius: 16px;
   background: rgba(255, 255, 255, 0.05);
-  -webkit-backdrop-filter: blur(14px);
-  backdrop-filter: blur(14px);
   box-shadow: 0 12px 40px rgba(0, 0, 0, 0.22);
 }
 .stat-item { padding: 0 6px; }
@@ -2682,6 +2674,7 @@ export default {
 .faction-poster-dusk::before {
   background: linear-gradient(135deg, rgba(124, 58, 237, 0.34), transparent 58%);
 }
+.faction-poster-img:not([src]) { visibility: hidden; }
 .faction-poster-img {
   aspect-ratio: 16 / 9;
   border-bottom: none;
@@ -2881,10 +2874,6 @@ export default {
 
 /* ── 首屏装饰层 ── */
 .home-hero {
-  --px: 0;
-  --py: 0;
-  --cx: 50%;
-  --cy: 40%;
   min-height: 92vh;
   display: flex;
   align-items: center;
@@ -2901,9 +2890,8 @@ export default {
   position: absolute;
   display: block;
   border-radius: 50%;
-  filter: blur(70px);
-  opacity: 0.42;
-  will-change: transform;
+  /* 径向渐变已自带柔边，避免为整层极光额外做大半径模糊。 */
+  opacity: 0.32;
 }
 .aurora-1 {
   width: 52vw;
@@ -2950,15 +2938,18 @@ export default {
 /* 指针聚光：跟随鼠标的柔和大光晕 */
 .hero-spotlight {
   position: absolute;
-  inset: 0;
+  top: -50%;
+  left: -50%;
+  width: 100%;
+  height: 100%;
+  transform: translate3d(50%, 40%, 0);
   z-index: 0;
   pointer-events: none;
   background: radial-gradient(
-    520px circle at var(--cx) var(--cy),
+    520px circle,
     color-mix(in srgb, var(--brand) 14%, transparent),
     transparent 68%
   );
-  transition: background 0.15s linear;
 }
 
 /* Minecraft 体素：纯 CSS 3D 立方体，缓慢自转漂浮 */
@@ -2999,14 +2990,13 @@ export default {
   to { transform: rotateX(340deg) rotateY(360deg); }
 }
 @keyframes xq-voxel-float {
-  from { margin-top: -12px; }
-  to { margin-top: 16px; }
+  from { translate: 0 -12px; }
+  to { translate: 0 16px; }
 }
 
 /* 前景随指针做轻微视差 */
 .hero-content {
   z-index: 1;
-  transform: translate3d(calc(var(--px) * -10px), calc(var(--py) * -8px), 0);
   transition: transform 0.35s ease-out;
 }
 
@@ -3067,8 +3057,8 @@ export default {
 }
 .btn-shine > span { position: relative; z-index: 1; }
 @keyframes xq-sweep {
-  0%, 62% { left: -80%; }
-  100% { left: 140%; }
+  0%, 62% { transform: translateX(0) skewX(-24deg); }
+  100% { transform: translateX(490%) skewX(-24deg); }
 }
 @keyframes xq-ripple {
   from { opacity: 0.7; box-shadow: 0 0 0 0 color-mix(in srgb, var(--brand) 55%, transparent); }
@@ -3082,14 +3072,22 @@ export default {
   background:
     linear-gradient(rgba(10, 16, 32, 0.72), rgba(10, 16, 32, 0.72)) padding-box,
     linear-gradient(90deg, var(--brand), #22d3ee, #a78bfa, var(--brand)) border-box;
+}
+.hero-stats::after {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow: 0 0 26px var(--xq-glow);
   animation: xq-panel-glow 8s ease-in-out infinite;
 }
 @keyframes xq-panel-glow {
-  0%, 100% { box-shadow: 0 12px 40px rgba(0, 0, 0, 0.22), 0 0 0 1px rgba(255, 255, 255, 0.06); }
-  50% { box-shadow: 0 12px 40px rgba(0, 0, 0, 0.22), 0 0 26px var(--xq-glow); }
+  0%, 100% { opacity: 0; }
+  50% { opacity: 1; }
 }
 
-/* 右侧宣传视频：呼吸光环 + 悬浮（动画挂在 img 上，容器交给 v-reveal 入场） */
+/* 右侧宣传视频：呼吸光环 + 悬浮 */
 .hero-image {
   animation: xq-float-card 6s ease-in-out infinite;
 }
@@ -3152,8 +3150,8 @@ export default {
 /* 板块标题下划线呼吸 */
 .home-content-title::after { animation: xq-bar-pulse 3.2s ease-in-out infinite; }
 @keyframes xq-bar-pulse {
-  0%, 100% { width: 44px; opacity: 0.85; }
-  50% { width: 68px; opacity: 1; box-shadow: 0 0 12px var(--xq-glow); }
+  0%, 100% { transform: translateX(-50%) scaleX(1); opacity: 0.85; }
+  50% { transform: translateX(-50%) scaleX(1.55); opacity: 1; }
 }
 
 /* 优势图标轻浮 */
@@ -3190,7 +3188,7 @@ export default {
   .home-hero { min-height: auto; padding: 56px 0 48px; }
   .voxel-field,
   .hero-spotlight { display: none; }
-  .aurora-blob { filter: blur(48px); opacity: 0.3; }
+  .aurora-blob { opacity: 0.22; }
   .hero-content { transform: none !important; }
   .tilt-card.is-revealed:hover { transform: none; }
   .tilt-card::after { display: none; }
@@ -3278,6 +3276,13 @@ export default {
     0 0 32px color-mix(in srgb, var(--brand) 40%, transparent);
   z-index: 5;
   pointer-events: none;
+}
+.faction-vs::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: 0 0 0 12px color-mix(in srgb, var(--brand) 4%, transparent), 0 0 40px var(--xq-glow);
   animation: xq-vs-breathe 3s ease-in-out infinite;
 }
 .faction-vs span {
@@ -3290,8 +3295,8 @@ export default {
   -webkit-text-fill-color: transparent;
 }
 @keyframes xq-vs-breathe {
-  0%, 100% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--brand) 10%, transparent), 0 0 24px color-mix(in srgb, var(--brand) 28%, transparent); }
-  50% { box-shadow: 0 0 0 12px color-mix(in srgb, var(--brand) 4%, transparent), 0 0 40px color-mix(in srgb, var(--brand) 52%, transparent); }
+  0%, 100% { opacity: 0; }
+  50% { opacity: 1; }
 }
 
 /* 6) 卡片光标追踪霓虹描边：沿鼠标位置点亮边缘（比整片光斑更精致） */

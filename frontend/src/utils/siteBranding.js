@@ -7,7 +7,7 @@
  *   NavBar / AuthView 直接绑定即可即时响应（reactive）。
  */
 import { reactive } from "vue";
-import defaultLogo from "../assets/images/logo.png";
+import defaultLogo from "../assets/images/logo.webp";
 
 // 默认网站标题（浏览器标签页）：与 frontend/index.html 的 <title> 保持一致
 const DEFAULT_TITLE = "星穹旅驿 | 我的世界 Java/基岩互通 1.21.11 生存服";

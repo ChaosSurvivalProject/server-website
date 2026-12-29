@@ -18,7 +18,7 @@
             <span class="footer-nav-title">{{ footerConfig.sponsorTitle }}</span>
             <p>
               <a v-if="footerConfig.sponsorLink" :href="footerConfig.sponsorLink" target="_blank" rel="noopener">
-                <img v-if="footerLogoImage" :src="footerLogoImage" alt="赞助商" class="footer-logo">
+                <img v-if="footerLogoImage" loading="lazy" decoding="async" :src="footerLogoImage" alt="赞助商" class="footer-logo">
               </a>
             </p>
             <p v-for="(line, i) in footerConfig.sponsorDesc" :key="`sd${i}`">{{ line }}</p>
@@ -71,6 +71,7 @@ import ForumToast from "./components/forum/ForumToast.vue";
 import sponsorLogo from "./assets/images/download/logo-white.png";
 import { authAPI, siteConfigAPI } from "./api/api.js";
 import { getToken, setAuth } from "./utils/auth.js";
+import { initTheme } from "./utils/theme.js";
 import { applySiteBranding } from "./utils/siteBranding.js";
 import { applyFestivalConfig } from "./utils/festival.js";
 import { useSeoHead } from "./utils/seoHead.js";
@@ -155,6 +156,8 @@ export default {
     return { sponsorLogo, chatWidgetEnabled: McConfig.chatWidget.enabled };
   },
   mounted() {
+    // 首屏颜色已由 index.html 提前应用，水合后再让主题菜单读取本地偏好。
+    initTheme();
     // 页脚配置监听：Home.vue 拉到站点配置后推送（事件方式解耦，非首页路由刷新时用默认值）
     this._footerHandler = (e) => {
       if (e.detail) this.footerConfig = e.detail;
