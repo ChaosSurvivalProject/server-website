@@ -1,7 +1,13 @@
 <template>
-  <div class="chat-widget">
-    <!-- 悬浮球 -->
+  <div v-if="backendEnabled" class="chat-widget">
+    <!-- 手机上只把入口放进吸顶导航，面板仍在导航的滤镜和层叠上下文之外。 -->
+    <Teleport v-if="isMobile" to="#mobile-chat-entry">
+      <button type="button" class="chat-nav-button" aria-label="打开智能客服" aria-haspopup="dialog" @click="show">
+        <i class="fa-solid fa-headset" aria-hidden="true"></i>
+      </button>
+    </Teleport>
     <button
+      v-else
       class="chat-fab"
       type="button"
       :aria-label="open ? '关闭智能客服' : '打开智能客服'"
@@ -243,11 +249,8 @@ export default {
     } catch {
       // 探测失败（如后端未部署）：按本地配置渲染，点开后再报具体错误
     }
-    if (!this.backendEnabled) {
-      // 从 DOM 摘掉悬浮球（父组件 v-if 只控制前端开关）；顺手释放 MQ 监听
-      this.cleanup();
-      this.$el?.remove?.();
-    }
+    // v-if 同时卸载导航入口和面板，不直接移除根节点。
+    if (!this.backendEnabled) this.cleanup();
   },
   beforeUnmount() {
     this.cleanup();
@@ -1039,13 +1042,21 @@ export default {
 
 /* 移动端全屏（避免半屏遮挡）；本就恒为全屏，全屏切换按钮无意义，隐藏 */
 @media (max-width: 768px) {
-  .chat-widget {
-    right: 14px; /* 与移动端 BackToTop（right:20px/宽40px，中心距右 40px）对中 */
-    bottom: 100px; /* 按钮顶 60px + 40px 上下间距 */
+  .chat-nav-button {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border: 0;
+    border-radius: 10px;
+    background: none;
+    color: var(--text-on-brand);
+    font-size: 18px;
+    cursor: pointer;
   }
-  .chat-fs {
-    display: none;
-  }
+  .chat-nav-button:active { background: var(--astral-line); }
+  /* 水合前不闪现桌面悬浮球。 */
+  .chat-fab, .chat-fs { display: none; }
   .chat-panel {
     position: fixed;
     inset: 0;

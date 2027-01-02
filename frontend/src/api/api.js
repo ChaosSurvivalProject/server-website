@@ -93,7 +93,7 @@ export const serverConfigAPI = {
    * @returns {Promise} - data: {servers: [{id, name, address, port, display}], primary}
    */
   getServers: () => {
-    return axiosInstance.get('/api/monitor/servers');
+    return axiosInstance.get('/api/monitor/servers', { silent: true });
   }
 };
 
@@ -125,6 +125,8 @@ export const serverMonitorAPI = {
    */
   getServerInfo: (serverId, startTime, endTime, timePeriod = 1) => {
     return axiosInstance.get(`/api/monitor/server-info/${serverId}`, {
+      // 监控失败在状态区内提示，轮询时不反复弹全局错误框。
+      silent: true,
       params: {
         start_time: startTime,
         end_time: endTime,

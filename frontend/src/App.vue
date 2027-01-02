@@ -14,10 +14,10 @@
     <footer v-if="footerConfig.enabled">
       <div class="container">
         <div class="footer-row">
-          <div class="footer-nav-col">
+          <div class="footer-nav-col footer-sponsor">
             <span class="footer-nav-title">{{ footerConfig.sponsorTitle }}</span>
-            <p>
-              <a v-if="footerConfig.sponsorLink" :href="footerConfig.sponsorLink" target="_blank" rel="noopener">
+            <p v-if="footerConfig.sponsorLink">
+              <a :href="footerConfig.sponsorLink" target="_blank" rel="noopener">
                 <img v-if="footerLogoImage" loading="lazy" decoding="async" :src="footerLogoImage" alt="赞助商" class="footer-logo">
               </a>
             </p>
@@ -29,21 +29,22 @@
             class="footer-nav-col"
           >
             <span class="footer-nav-title">{{ col.title }}</span>
-            <a
-              v-for="(link, li) in col.links"
-              :key="`fl${ci}-${li}`"
-              :href="link.url"
-              :target="link.url.startsWith('/') ? undefined : '_blank'"
-              :rel="link.url.startsWith('/') ? undefined : 'noopener'"
-              class="footer-nav-link"
-              >{{ link.text }}</a
-            >
+            <div class="footer-nav-links">
+              <a
+                v-for="(link, li) in col.links"
+                :key="`fl${ci}-${li}`"
+                :href="link.url"
+                :target="link.url.startsWith('/') ? undefined : '_blank'"
+                :rel="link.url.startsWith('/') ? undefined : 'noopener'"
+                class="footer-nav-link"
+              >{{ link.text }}</a>
+            </div>
           </div>
         </div>
         <div class="footer-info">
           <p v-for="(line, i) in footerConfig.copyright" :key="`cp${i}`">
             <span v-if="i === 0" style="font-weight: bold">©</span>
-            {{ line }}
+            {{ line.replace(/^\|\s+/, '') }}
           </p>
         </div>
       </div>
@@ -556,6 +557,8 @@ footer {
 
 .footer-row { gap: 40px; flex-wrap: wrap; }
 .footer-nav-col { min-width: 140px; }
+.footer-nav-links { display: contents; }
+.footer-sponsor p { max-width: 100%; }
 .footer-nav-title {
   color: #f8fafc;
   font-size: 12px;
@@ -576,6 +579,8 @@ footer {
 .footer-logo {
   height: 32px;
   width: auto;
+  max-width: 100%;
+  object-fit: contain;
   opacity: 0.88;
   transition: opacity 0.25s ease, transform 0.25s ease;
 }
@@ -585,8 +590,48 @@ a:hover .footer-logo {
 }
 
 @media (max-width: 768px) {
-  footer { padding: 40px 0 24px; }
-  .footer-row { gap: 28px; }
-  .footer-nav-col { min-width: 120px; }
+  footer {
+    padding: 28px 0 calc(28px + env(safe-area-inset-bottom));
+    overflow-wrap: anywhere;
+  }
+  footer > .container { max-width: 600px; padding: 0 5%; }
+  .footer-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .footer-nav-col { min-width: 0; align-items: center; }
+  .footer-nav-title { margin: 0; letter-spacing: .04em; }
+
+  /* 赞助商标志不参与链接分栏，长说明按整行宽度换行。 */
+  .footer-sponsor { gap: 2px; padding-bottom: 22px; font-size: 13px; }
+  .footer-sponsor a { display: flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; }
+  .footer-logo { height: 28px; }
+
+  /* 每组独占一行；额外链接在组内换行，不会跑到下一组标题下面。 */
+  .footer-nav-col:not(.footer-sponsor) {
+    display: grid;
+    grid-template-columns: 1fr 2fr;
+    column-gap: 8px;
+    padding: 4px 0;
+    border-top: 1px solid var(--astral-line);
+    text-align: left;
+  }
+  .footer-nav-links {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 8px;
+  }
+  .footer-nav-links .footer-nav-link {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+    font-size: 14px;
+    line-height: 1.5;
+    color: inherit;
+  }
+  .footer-nav-link:active { text-decoration: underline; text-underline-offset: 4px; }
+  .footer-info {
+    margin-top: 0;
+    padding-top: 18px;
+    border-color: var(--astral-line);
+    color: color-mix(in srgb, currentColor 75%, transparent);
+  }
 }
 </style>

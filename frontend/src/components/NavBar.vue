@@ -96,6 +96,7 @@
 
       <!-- 主题设置：浅色 / 深色 / 跟随系统 + 自定义主题色（桌面端与移动端均常驻） -->
       <ThemeSwitcher />
+      <div id="mobile-chat-entry" @click="closeMenu"></div>
 
       <!-- 移动端菜单按钮 -->
       <button class="mobile-menu-btn" @click="toggleMenu" aria-label="菜单">
@@ -834,32 +835,24 @@ nav {
   background-color: var(--surface-hover);
 }
 
-/* 移动端：头像仅保留图片（用户名收进下拉菜单），与三横线间距 6px */
+/* 移动端：用户名收进下拉菜单，菜单相对整条导航定位，避免被右侧工具挤出屏幕。 */
 @media (max-width: 768px) {
+  .nav-avatar-wrap { position: static; }
+  .avatar-menu { right: 12px; width: min(268px, 100vw - 24px); }
+  .avatar-menu-name { max-width: none; white-space: normal; overflow-wrap: anywhere; }
   .nav-avatar-name,
   .nav-avatar-caret {
     display: none;
   }
 
-  .nav-avatar-btn {
+  .nav-avatar-wrap .nav-avatar-btn {
     padding: 4px 5px;
     gap: 0;
   }
 
-  /* 已登录：头像组的 margin-left:auto 已把「铃铛+头像+主题+三横线」整组推到右缘，
-     三横线只需留 6px 间距。注意这里必须用 ~（一般性兄弟），因为头像组与三横线之间
-     夹着 ThemeSwitcher；原来写 +（相邻兄弟）永远不匹配，导致两个 auto 平分空间，
-     三个按钮被挤到导航栏中间。 */
-  .nav-avatar-wrap ~ .mobile-menu-btn {
-    margin-left: 6px;
-  }
-
-  /* 未登录：没有头像组，改由主题按钮把「主题+三横线」一起推到右缘 */
+  /* 已登录时由头像组、未登录时由主题按钮把整组操作推到右缘。 */
   .nav-auth-area ~ .theme-switcher {
     margin-left: auto;
-  }
-  .nav-auth-area ~ .theme-switcher ~ .mobile-menu-btn {
-    margin-left: 6px;
   }
 
   /* 移动端站内信按钮略收窄，给三横线留位置 */
@@ -881,6 +874,9 @@ nav {
   background-color: rgba(255, 255, 255, 0.1);
 }
 
+/* 客服未启用或在桌面显示悬浮球时，导航内不留空位。 */
+#mobile-chat-entry { display: contents; }
+
 /* 移动端菜单按钮 */
 .mobile-menu-btn {
   display: none;
@@ -889,7 +885,8 @@ nav {
   color: var(--text-on-brand);
   cursor: pointer;
   padding: 8px;
-  margin-left: auto;
+  width: 44px;
+  height: 44px;
 }
 
 .mobile-menu-btn:focus {
@@ -951,12 +948,13 @@ nav {
     flex-direction: row;
     align-items: center;
     position: relative;
-    padding: 8px 15px;
+    padding: 0 15px;
   }
 
   /* 显示移动端菜单按钮，隐藏桌面端菜单 */
   .mobile-menu-btn {
-    display: block;
+    display: grid;
+    place-items: center;
   }
 
   .desktop-menu {
@@ -982,7 +980,7 @@ nav {
 /* 小屏幕手机的特殊适配 */
 @media (max-width: 480px) {
   .nav-container {
-    padding: 6px 10px;
+    padding-inline: 10px;
   }
 
   .logo img {
@@ -1087,6 +1085,10 @@ nav {
 @media (max-width: 768px) {
   nav { padding: 8px 0; }
   .logo img { width: 26px; height: 26px; }
-  .logo-text { font-size: 16px; }
+  .logo-text { font-size: 16px; white-space: normal; overflow-wrap: anywhere; }
+  .nav-container :deep(.theme-trigger) { width: 44px; height: 44px; }
+}
+@media (max-width: 340px) {
+  .nav-avatar-wrap ~ .theme-switcher :deep(.theme-trigger) { width: 34px; }
 }
 </style>

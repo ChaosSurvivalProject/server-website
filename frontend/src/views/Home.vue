@@ -33,8 +33,8 @@
       <div ref="heroContent" class="hero-content">
         <div class="hero-left">
           <div class="hero-badge">
-            <span class="hero-live-dot"></span>
-            <span class="hero-icon">{{ siteConfig.hero.badgeIcon }}</span>
+            <i class="fa-solid fa-cube" aria-hidden="true"></i>
+            <span>{{ siteConfig.hero.badgeIcon }}</span>
             <span class="hero-badge-sep"></span>
             <span class="hero-badge-text">{{ siteConfig.hero.badgeText }}</span>
           </div>
@@ -76,78 +76,27 @@
               <span class="btn-label"><i class="fa-solid fa-gamepad"></i>加入服务器</span>
             </button>
 
-            <a :href="wikiUrl" target="_blank">
-              <button class="btn btn-secondary btn-shine" v-magnetic>
-                <span class="btn-label"><i class="fa-solid fa-book-open"></i>查看文档</span>
-              </button>
+            <a :href="wikiUrl" target="_blank" rel="noopener" class="btn btn-secondary btn-shine" v-magnetic>
+              <span class="btn-label"><i class="fa-solid fa-book-open"></i>查看文档</span>
+            </a>
+            <a class="hero-qq" :href="qqGroup.inviteLinkUrl" target="_blank" rel="noopener">
+              <i class="fa-solid fa-comments" aria-hidden="true"></i>加入 QQ 群
+              <i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i>
             </a>
           </div>
-
-          <!-- FLPR-64：统计1/2 由监控接口实时提供，3/4 为版本与阵营的可验证事实；
-               名称由「系统管理-网站配置」hero.statNLabel 提供，但标签口径固定为活数据 -->
-          <div class="hero-stats">
-            <div class="stat-item">
-              <div class="stat-number" ref="stat1El">{{ heroStat1Number }}</div>
-              <div class="stat-label">{{ siteConfig.hero.stat1Label }}</div>
-            </div>
-            <div class="stat-divider"></div>
-            <div class="stat-item">
-              <div class="stat-number" ref="stat2El">{{ heroStat2Number }}</div>
-              <div class="stat-label">{{ siteConfig.hero.stat2Label }}</div>
-            </div>
-            <div class="stat-divider"></div>
-            <div class="stat-item">
-              <div class="stat-number">{{ heroStat3Number }}</div>
-              <div class="stat-label">{{ siteConfig.hero.stat3Label }}</div>
-            </div>
-            <div class="stat-item">
-              <div class="stat-number">{{ siteConfig.hero.stat4Number }}</div>
-              <div class="stat-label">{{ siteConfig.hero.stat4Label }}</div>
-            </div>
-          </div>
-          <p class="hero-stats-note">在线与延迟来自实时监控接口，未接入时显示「—」，不使用累计自述数字</p>
-          <div class="hero-scroll-cue" aria-hidden="true"><span></span></div>
         </div>
 
-        <div class="hero-right">
-          <div class="hero-link-container">
-            <a @click="openQQGroupLink" class="hero-join-us feature-tag"
-              >想要了解更多？欢迎加入我们的QQ群</a
-            >
-          </div>
-          <div class="hero-image-container" @click="openBilibiliVideo">
-            <img
-              :src="videoCoverImage"
-              width="1152"
-              height="648"
-              fetchpriority="high"
-              alt="星穹旅驿服务器宣传视频"
-              class="hero-image"
-            />
-            <div class="hero-image-overlay">
-              <div class="hero-image-play">
-                <svg
-                  style="position: relative; left: 5px"
-                  width="60"
-                  height="60"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                >
-                  <polygon points="5 3 19 12 5 21 5 3"></polygon>
-                </svg>
-              </div>
-              <div class="hero-video-title">{{ siteConfig.video.title }}</div>
-            </div>
-          </div>
-        </div>
+        <HeroServerStatus
+          class="hero-right"
+          :recommended-version="siteConfig.hero.stat3Number"
+          :faction-count="siteConfig.hero.stat4Number"
+          @address-change="serverDisplay = $event"
+        />
       </div>
+      <div class="hero-scroll-cue" aria-hidden="true"><span></span></div>
     </div>
     <!-- 内容区域 -->
-    <div class="home-content">
+    <div ref="homeContent" class="home-content">
     <!-- 阵营海报区：名称/口号/号召语/海报图由「系统管理-网站配置」faction.* 提供，
          enabled=false 时整个区块隐藏 -->
     <section v-if="siteConfig.faction.enabled" class="faction-showcase" id="factions">
@@ -435,9 +384,12 @@
                 </svg>
               </div>
               <h3 class="join-step-title">添加服务器</h3>
-              <p class="join-step-description">
-                服务器地址填<span class="join-step-highlight">{{ serverDisplay || "加载中…" }}</span
+              <p v-if="serverDisplay" class="join-step-description">
+                服务器地址填<span class="join-step-highlight">{{ serverDisplay }}</span
                 >；基岩版将主机名与端口分两栏填写（冒号后即端口）
+              </p>
+              <p v-else class="join-step-description">
+                {{ serverDisplay === null ? "正在获取服务器地址…" : "暂时无法获取地址，请在首屏刷新服务器状态。" }}
               </p>
             </div>
             <div class="join-step tilt-card" v-reveal @mousemove="onCardMove" @mouseleave="onCardLeave">
@@ -573,26 +525,6 @@
           <router-link to="/resources" class="forum-link">进入资源中心 <i class="fa-solid fa-arrow-right"></i></router-link>
         </div>
       </section>
-
-      <!-- 服务器地址卡片 -->
-      <section ref="statusSection" class="server-address" id="status">
-        <h2 class="home-content-title" data-eyebrow="LIVE STATUS" v-reveal>
-          实时 <span style="color: var(--brand)">查看服务状态</span>
-        </h2>
-        <p class="home-content-subtitle" style="margin-bottom: 20px">
-          服务器当前状态，实时更新
-        </p>
-        <div v-if="serverConfigLoading || motdUrl" class="server-address-card">
-          <iframe
-            v-if="statusActive && motdUrl"
-            id="mc-status-iframe"
-            title="服务器实时状态"
-            frameborder="0"
-            scrolling="no"
-            :src="motdUrl"
-          ></iframe>
-        </div>
-      </section>
     </div>
 
   </div>
@@ -601,16 +533,14 @@
 <script>
 import { markRaw } from "vue";
 import HeroCanvas from "../components/HeroCanvas.vue";
-import { animateNumber } from "../utils/scrollReveal.js";
-import { themeState } from "../utils/theme.js";
+import HeroServerStatus from "../components/HeroServerStatus.vue";
 
 // 必须 import 引入，Vite 才会打包该图片；直接写 /src/ 绝对路径 build 后会 404
-import videoBg from "../assets/images/video-bg.webp";
 import factionDawnImg from "../assets/images/faction-dawn.webp";
 import factionDuskImg from "../assets/images/faction-dusk.webp";
 
 import McConfig from "../config/mc-config.js";
-import { serverConfigAPI, serverMonitorAPI, siteConfigAPI, resourcesAPI, forumAPI } from "../api/api.js";
+import { siteConfigAPI, resourcesAPI, forumAPI } from "../api/api.js";
 import { parseHighlight } from "../utils/highlight.js";
 import { formatCount, formatRelativeTime } from "../utils/forumFormat.js";
 
@@ -631,19 +561,8 @@ const HOME_DEFAULT_CONFIG = {
     features: ["阵营对抗", "多端互通", "友好社区", "超多插件玩法"],
     description:
       "星穹旅驿是一个以阵营对抗为核心的《我的世界》乱世生存服务器。大崩裂之后，星穹界长夜与残阳交替：[[黎明誓约]]立志重建秩序、点燃曙光灯塔，{{暮夜同盟}}则拥抱长夜、信奉强者为尊。选择你的立场，在这场不会终结的拉锯战中，把世界改成你想要的样子。基于 Geyser + Velocity + Paper 1.21.11 核心技术，实现 Java/基岩多端互通。",
-    // FLPR-64：首屏不再使用 83,051 / 24/7 / 30+ / 6 这类累计或静态自述。
-    // 四个槽位改为可验证数据：前两项来自实时接口，后两项来自版本与阵营配置。
-    stat1Label: "实时在线人数",
-    stat2Label: "服务器延迟",
     stat3Number: "1.21.11",
-    stat3Label: "当前推荐版本",
     stat4Number: "2",
-    stat4Label: "对抗阵营",
-  },
-  video: {
-    title: "星穹旅驿服务器宣传视频",
-    url: "https://www.bilibili.com/video/BV1aN6CBgEL3",
-    cover: "",
   },
   faction: {
     enabled: true,
@@ -683,36 +602,22 @@ const HOME_DEFAULT_CONFIG = {
 
 export default {
   name: "Home",
-  components: { HeroCanvas },
+  components: { HeroCanvas, HeroServerStatus },
   data() {
     return {
       // 站点配置（系统管理-网站配置）：挂载后异步拉取覆盖；先落默认值保证首屏不空
       siteConfig: JSON.parse(JSON.stringify(HOME_DEFAULT_CONFIG)),
       postersActive: false,
-      statusActive: false,
-      serverConfigLoading: true,
       // 两个列表均以 null 表示尚未返回，空数组表示已完成但没有可展示的内容。
       cardLimit: 3,
       homeResources: null,
       homeForumPosts: null,
       postCard: null,
-      // FLPR-64：首屏活数据。null 表示接口未返回/离线，模板显示「—」而不是编造数字。
-      liveStats: {
-        online: null,
-        ping: null,
-        maxPlayers: null,
-        version: "",
-        status: ""
-      },
-      // 游戏服务器地址由后端 /monitor/servers 提供，挂载后异步获取
-      serverAddress: "",
-      serverPort: null,
-      supportedVersions: McConfig.server.supportedVersions,
+      // 加入步骤与首屏共用主服地址，不再单独请求。null 为加载中，空串为地址不可用。
+      serverDisplay: null,
       qqGroup: McConfig.qqGroup,
       // 文档入口（VitePress wiki），来自 VITE_WIKI_URL，经 mc-config.js 读取
       wikiUrl: McConfig.wikiUrl,
-      // 宣传视频封面（import 引入保证打包）
-      videoBg,
       // 阵营宣传海报（import 引入保证打包）
       factionDawnImg,
       factionDuskImg,
@@ -739,56 +644,12 @@ export default {
     duskPosterImage() {
       return this.siteConfig.faction.duskImage || this.factionDuskImg;
     },
-    /**
-     * 宣传视频封面：同上，空则回退打包内默认封面
-     */
-    videoCoverImage() {
-      return this.siteConfig.video.cover || this.videoBg;
-    },
-    /** 地址和端口来自监控配置。 */
-    serverDisplay() {
-      return this.serverAddress ? `${this.serverAddress}:${this.serverPort}` : "";
-    },
-    /**
-     * FLPR-64：首屏数字 = 可验证活数据。
-     * 统计1：监控接口在线人数；统计2：接口延迟。接口未就绪/离线时显示「—」，
-     * 不再用 114514 / 24/7 / 30+ / 6 这类累计或静态自述充当首屏主数字。
-     */
-    heroStat1Number() {
-      const n = this.liveStats.online;
-      return n === null || n === undefined ? "—" : String(n);
-    },
-    heroStat2Number() {
-      const n = this.liveStats.ping;
-      return n === null || n === undefined ? "—" : `${n} ms`;
-    },
-    heroStat3Number() {
-      // 服务端 SLP 返回的核心版本号（如 Purpur 1.21.11）优先，失败回退配置推荐版本
-      const match = (this.liveStats.version || "").match(/1\.\d+(?:\.\d+)?/);
-      return match ? match[0] : this.siteConfig.hero.stat3Number;
-    },
-    /**
-     * 第三方 MOTD 状态卡片地址（地址加载完成前不渲染 iframe）
-     */
-    motdUrl() {
-      if (!this.serverAddress) return "";
-      const query = new URLSearchParams({
-        ip: this.serverAddress, port: this.serverPort, stype: "auto", dark: themeState.resolved === "dark",
-      });
-      return `https://motd.minebbs.com/iframe?${query}`;
-    },
-  },
-  watch: {
-    // 监控数据一次更新两个数字，等 DOM 更新后只启动一轮动画。
-    liveStats: { handler: "animateStats", flush: "post" },
   },
   mounted() {
     this._pointerMotion = window.matchMedia(
       "(min-width: 769px) and (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)"
     );
     this.fetchSiteConfig();
-    this.fetchLiveStats();
-    this.fetchServerConfig();
 
     // 浏览器原生 lazy 可能提前数屏下载；按目标区块的实际位置分别触发一次。
     this._lazyObservers = [];
@@ -809,13 +670,10 @@ export default {
     // 窄屏两组卡片可能相隔数屏，直接跳到资源区时不一定经过社区。
     whenNear(this.$refs.forumSection, 900, this.fetchHomeForumPosts);
     whenNear(this.$refs.resourcesSection, 900, this.fetchHomeResources);
-    whenNear(this.$refs.statusSection, 320, () => { this.statusActive = true; });
   },
   beforeUnmount() {
     this._lazyObservers.forEach(observer => observer.disconnect());
     if (this._heroFrame) cancelAnimationFrame(this._heroFrame);
-    if (this._cancelStat1) this._cancelStat1();
-    if (this._cancelStat2) this._cancelStat2();
   },
   methods: {
     // 模板用到这两个从 forumFormat.js 导入的辅助函数；Options API 不会自动暴露
@@ -824,46 +682,6 @@ export default {
     // 损坏的 vnode 树在卸载时报错并中断路由切换（首页点「资源中心」卡在首页）。
     formatCount,
     formatRelativeTime,
-    /**
-     * FLPR-64：首屏活数据统一取监控接口（与 OnlineCounter 同一数据源）。
-     * 接口尚未接入真实玩家数时 onlinePlayers 可能为 0：只有 status=online 才采信，
-     * 否则保持 null 由模板显示「—」，避免把占位值当真实数据展示。
-     */
-    async fetchLiveStats() {
-      try {
-        const result = await serverMonitorAPI.getServerInfo(McConfig.server.id);
-        const status = result.status || "";
-        this.liveStats = {
-          online: status === "online" && result.onlinePlayers > 0 ? result.onlinePlayers : null,
-          ping: status === "online" && result.ping > 0 ? result.ping : null,
-          // 0 ms 属于监控占位值，不当作真实延迟展示
-          maxPlayers: result.maxPlayers || null,
-          version: (result.info && result.info.version) || "",
-          status
-        };
-      } catch (err) {
-        console.error("获取实时监控数据失败:", err);
-      }
-    },
-    /**
-     * 从后端获取游戏服务器地址（单一数据源），取主服务器
-     */
-    async fetchServerConfig() {
-      try {
-        const result = await serverConfigAPI.getServers();
-        const servers = result.servers || [];
-        const primary =
-          servers.find((s) => s.id === result.primary) || servers[0];
-        if (primary) {
-          this.serverAddress = primary.address;
-          this.serverPort = primary.port;
-        }
-      } catch (err) {
-        console.error("获取服务器配置失败:", err);
-      } finally {
-        this.serverConfigLoading = false;
-      }
-    },
     /**
      * 从后端获取站点配置（系统管理-网站配置）；失败保持默认值不开天窗
      */
@@ -876,25 +694,26 @@ export default {
       }
     },
     async showCards(apply) {
-      const status = this.$refs.statusSection;
-      if (!status) return;
+      // 社区、资源均在首屏之后，用内容区底边跟踪两组列表替换时的高度变化。
+      const content = this.$refs.homeContent;
+      if (!content) return;
       // 平滑滚动仍会去旧坐标。等滚动停下再替换骨架，连续手动滚动最多等半秒。
       const deadline = performance.now() + 500;
       let y;
       do {
         y = window.scrollY;
         await new Promise(requestAnimationFrame);
-      } while (status.isConnected && window.scrollY !== y && performance.now() < deadline);
-      if (!status.isConnected) return;
+      } while (content.isConnected && window.scrollY !== y && performance.now() < deadline);
+      if (!content.isConnected) return;
 
       // 列表不足三张或整个区块消失时，原生滚动锚点可能也被移除。
-      // 仅用户已停在状态区或更下方时，补偿浏览器未自动抵消的位移。
-      const top = status.getBoundingClientRect().top;
+      // 仅用户已停在页脚附近时，补偿浏览器未自动抵消的位移。
+      const bottom = content.getBoundingClientRect().bottom;
       apply();
-      if (y !== window.scrollY || top > window.innerHeight / 2) return;
+      if (y !== window.scrollY || bottom > window.innerHeight / 2) return;
       await this.$nextTick();
-      if (!status.isConnected) return;
-      const shift = status.getBoundingClientRect().top - top;
+      if (!content.isConnected) return;
+      const shift = content.getBoundingClientRect().bottom - bottom;
       if (Math.abs(shift) > 1) window.scrollBy({ top: shift, behavior: "instant" });
     },
     /**
@@ -944,8 +763,6 @@ export default {
     },
     /**
      * 应用站点配置：按区合并到默认值（后端新增字段缺失时仍有兜底）。
-     * FLPR-64：首屏四个统计槽位固定为可验证数据口径，后台若仍是旧的
-     * 「注册玩家 / 24/7 / 30+ / 6」配置，也强制覆盖为活数据标签，防止过期自述回潮。
      */
     applySiteConfig(data) {
       // 与 App 共用响应，首页只在自己的副本上转换字段。
@@ -978,34 +795,15 @@ export default {
             .filter(Boolean);
         }
       }
-      // FLPR-64：固定统计口径（实时在线 / 延迟 / 推荐版本 / 阵营数），值由 computed 与配置共同提供
-      const hero = cfg.hero || {};
-      Object.assign(hero, {
-        stat1Label: "实时在线人数",
-        stat2Label: "服务器延迟",
-        stat3Number: "1.21.11",
-        stat3Label: "当前推荐版本",
-        stat4Number: "2",
-        stat4Label: "对抗阵营"
-      });
+      // FLPR-64：不让旧统计值（插件数、玩法数等）覆盖推荐版本与阵营数。
+      cfg.hero.stat3Number = HOME_DEFAULT_CONFIG.hero.stat3Number;
+      cfg.hero.stat4Number = HOME_DEFAULT_CONFIG.hero.stat4Number;
       // 首页首屏横幅已移除：导航与深空主视觉直接衔接，避免多一条蓝色色带割裂画面
       if (cfg.banner) cfg.banner.enabled = false;
-      cfg.hero = hero;
       this.siteConfig = cfg;
       // 页脚配置同步到全局（footer 在 App.vue 渲染，经 provide/inject 传递）
       this.$root.$footerConfig = cfg.footer;
       window.dispatchEvent(new CustomEvent("site-footer-config", { detail: cfg.footer }));
-    },
-    /**
-     * 首屏统计数字滚动：仅对真实数字做 count-up，「—」直接显示。
-     */
-    animateStats() {
-      if (this._cancelStat1) this._cancelStat1();
-      if (this._cancelStat2) this._cancelStat2();
-      const el1 = this.$refs.stat1El;
-      const el2 = this.$refs.stat2El;
-      if (el1) this._cancelStat1 = animateNumber(el1, this.heroStat1Number, 1400);
-      if (el2) this._cancelStat2 = animateNumber(el2, this.liveStats.ping, 1400, ' ms');
     },
     /**
      * 卡片交互：鼠标跟随的光斑 + 轻微 3D 倾斜；纯 CSS 变量驱动，不动 DOM 结构。
@@ -1058,12 +856,6 @@ export default {
     },
     goForumPost(post) {
       if (post?.id) this.$router.push(`/forum/post/${post.id}`);
-    },
-    openQQGroupLink() {
-      window.open(this.qqGroup.inviteLinkUrl, "_blank");
-    },
-    openBilibiliVideo() {
-      window.open(this.siteConfig.video.url, "_blank");
     },
   },
 };
@@ -1189,13 +981,6 @@ export default {
     grid-template-columns: 1fr;
     gap: 24px;
   }
-}
-
-.server-address {
-  padding: 80px 0;
-  margin: 40px 0;
-  border-radius: 12px;
-  overflow: hidden;
 }
 
 .home-content-title {
@@ -1370,57 +1155,9 @@ export default {
 }
 
 .join-step-highlight {
+  overflow-wrap: anywhere;
   color: var(--brand);
   font-weight: 600;
-}
-
-/* 服务器地址卡片 */
-.server-address-card {
-  width: min(700px, 100%);
-  height: 450px;
-  margin: 0 auto;
-  overflow: hidden;
-  border-radius: 12px;
-}
-.server-address-card iframe {
-  display: block;
-  width: 100%;
-  height: 100%;
-}
-
-.server-address-icon {
-  width: 60px;
-  height: 60px;
-  background-color: rgba(255, 255, 255, 0.2);
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-
-.server-address-info {
-  flex: 1;
-  text-align: left;
-}
-
-.server-address-label {
-  font-size: 14px;
-  font-weight: 500;
-  opacity: 0.9;
-  margin-bottom: 8px;
-}
-
-.server-address-value {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.server-address-text {
-  font-size: 20px;
-  font-weight: bold;
-  font-family: "Courier New", monospace;
 }
 
 /* ── FLPR-63：/wiki/ 落地页入口（真实 a 链接，跟随主题令牌与窄屏布局） ── */
@@ -1717,10 +1454,6 @@ export default {
     padding: 25px 20px;
   }
 
-  .server-address-value {
-    justify-content: center;
-  }
-
   .player-forum {
     padding: 60px 0;
   }
@@ -1794,17 +1527,6 @@ export default {
   }
 }
 
-/* 横幅区域样式 */
-.home-hero {
-  position: relative;
-  height: 100%;
-  text-align: left;
-  overflow: hidden;
-  color: var(--text);
-  background-color: var(--surface);
-  padding-top: 100px;
-}
-
 .home-content {
   position: relative;
   height: 100%;
@@ -1812,80 +1534,6 @@ export default {
   overflow: hidden;
   color: var(--text);
   background-color: var(--surface);
-}
-
-.home-hero::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  right: 0;
-  width: 50%;
-  height: 100%;
-  background: radial-gradient(
-    circle at 70% 30%,
-    color-mix(in srgb, var(--brand) 10%, transparent) 0%,
-    color-mix(in srgb, var(--brand) 0%, transparent) 70%
-  );
-  z-index: 0;
-}
-
-.hero-content {
-  display: flex;
-  align-items: top;
-  gap: 300px;
-  position: relative;
-  z-index: 1;
-  width: 80%;
-  margin: 0 auto;
-}
-
-.hero-left {
-  flex: 1;
-  max-width: 600px;
-}
-
-.hero-right {
-  flex: 1;
-  max-width: 500px;
-}
-
-.hero-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  background-color: color-mix(in srgb, var(--brand) 10%, transparent);
-  color: var(--brand);
-  padding: 8px 16px;
-  border-radius: 20px;
-  font-size: 14px;
-  font-weight: 500;
-  margin-bottom: 20px;
-}
-
-.hero-icon {
-  font-size: 16px;
-}
-
-.hero-badge-text {
-  font-size: 14px;
-}
-
-.hero h1 {
-  font-size: 42px;
-  font-weight: bold;
-  color: var(--text);
-  margin: 0 0 16px 0;
-  line-height: 1.2;
-}
-
-.hero-title {
-  font-size: 60px;
-}
-
-.hero-subtitle {
-  font-size: 36px;
-  color: var(--text-2);
-  margin: 0 0 16px 0;
 }
 
 .hero-features {
@@ -1911,54 +1559,6 @@ export default {
   background-color: color-mix(in srgb, var(--brand) 20%, transparent);
   transform: translateY(-2px);
   box-shadow: 0 2px 8px color-mix(in srgb, var(--brand) 20%, transparent);
-}
-
-.hero-description {
-  font-size: 18px;
-  color: var(--text-2);
-  margin: 0 0 32px 0;
-  line-height: 1.6;
-}
-
-/* 统计数据样式 */
-.hero-stats {
-  display: flex;
-  align-items: center;
-  gap: 30px;
-  margin-bottom: 8px;
-  padding: 20px 0;
-  border-top: 1px solid var(--border-soft);
-  border-bottom: 1px solid var(--border-soft);
-}
-
-.hero-stats-note {
-  margin: 0 0 32px;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--text-3);
-  text-align: center;
-}
-
-.stat-item {
-  text-align: center;
-}
-
-.stat-number {
-  font-size: 24px;
-  font-weight: bold;
-  color: var(--text);
-  margin-bottom: 4px;
-}
-
-.stat-label {
-  font-size: 14px;
-  color: var(--text-3);
-}
-
-.stat-divider {
-  width: 1px;
-  height: 40px;
-  background-color: var(--border-soft);
 }
 
 /* 按钮区域样式 */
@@ -2005,291 +1605,8 @@ export default {
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
 }
 
-/* 右侧图片区域样式 */
-.hero-image-container {
-  position: relative;
-  border-radius: 8px;
-  overflow: hidden;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.15);
-  margin-bottom: 24px;
-  cursor: pointer;
-  transition: transform 0.3s ease;
-}
-
-.hero-image-container:hover {
-  transform: translateY(-4px);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.2);
-}
-
-.hero-image {
-  width: 100%;
-  height: auto;
-  display: block;
-  border-radius: 8px;
-}
-
-.hero-image-overlay {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background: linear-gradient(
-    to top,
-    rgba(0, 0, 0, 0.7),
-    rgba(0, 0, 0, 0.3),
-    transparent
-  );
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  opacity: 0;
-  transition: opacity 0.3s ease;
-}
-
-.hero-image-container:hover .hero-image-overlay {
-  opacity: 1;
-}
-
-.hero-image-play {
-  width: 100px;
-  height: 100px;
-  border-radius: 50%;
-  background: color-mix(in srgb, var(--brand) 90%, transparent);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--text-on-brand);
-  cursor: pointer;
-  transition: all 0.3s ease;
-  margin-bottom: 20px;
-}
-
-.hero-image-play:hover {
-  transform: scale(1.1);
-  background: var(--brand);
-  box-shadow: 0 4px 16px color-mix(in srgb, var(--brand) 40%, transparent);
-}
-
-.hero-video-title {
-  color: white;
-  font-size: 18px;
-  font-weight: 600;
-  text-align: center;
-  padding: 0 20px;
-  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.5);
-  margin-top: 10px;
-}
-
-/* QQ群区域样式 */
-.hero-qq-container {
-  background-color: var(--surface);
-  border-radius: 8px;
-  padding: 20px;
-  text-align: center;
-}
-
-.hero-qq-title {
-  font-size: 16px;
-  font-weight: bold;
-  color: var(--text);
-  margin-bottom: 16px;
-}
-
-.hero-qq-qrcode {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 12px;
-}
-
-.hero-qq-qrcode img {
-  border-radius: 4px;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
-}
-
-.hero-qq-qrcode p {
-  font-size: 14px;
-  color: var(--text-2);
-  margin: 0;
-}
-
-.hero-link-container {
-  margin-bottom: 20px;
-  margin-top: 150px;
-}
-
-.hero-join-us {
-  font-size: 20px;
-  margin-bottom: 20px;
-  margin: 0 auto;
-  width: 100%;
-  text-align: center;
-  background-color: var(--info-soft);
-  color: var(--info);
-}
-
-.hero-join-us:hover {
-  background-color: var(--info-soft);
-  color: var(--info);
-}
-
-/* 响应式设计 */
-@media (max-width: 1200px) {
-  .home-hero::before {
-    background: var(--surface);
-  }
-
-  .hero-content {
-    gap: 40px;
-  }
-
-  .hero-link-container {
-    margin-top: 0px;
-  }
-
-  .hero-image-play {
-    width: 80px;
-    height: 80px;
-  }
-
-  .hero-join-us {
-    font-size: 16px;
-  }
-
-  .home-hero h1 {
-    font-size: 36px;
-  }
-
-  .hero-stats {
-    gap: 20px;
-  }
-}
-
-@media (max-width: 992px) {
-  .home-hero::before {
-    background: var(--surface);
-  }
-
-  .hero-content {
-    flex-direction: column;
-    text-align: center;
-  }
-
-  .hero-link-container {
-    margin-top: 0px;
-  }
-
-  .hero-image-play {
-    width: 80px;
-    height: 80px;
-  }
-
-  .hero-left,
-  .hero-right {
-    max-width: 100%;
-  }
-
-  .hero-right {
-    margin-top: 40px;
-  }
-
-  .hero-buttons {
-    justify-content: center;
-  }
-
-  .hero-stats {
-    justify-content: center;
-  }
-}
-
 @media (max-width: 768px) {
-  .home-hero::before {
-    background: var(--surface);
-  }
-
-  .home-hero {
-    padding: 40px 0;
-  }
-
-  .hero-link-container {
-    margin-top: 0px;
-  }
-  .hero-image-play {
-    width: 80px;
-    height: 80px;
-  }
-
-  .home-hero h1 {
-    font-size: 28px;
-  }
-
-  .hero-subtitle {
-    font-size: 16px;
-  }
-
-  .hero-features,
-  .hero-description {
-    font-size: 14px;
-  }
-
-  .hero-stats {
-    flex-wrap: wrap;
-    gap: 15px;
-  }
-
-  .stat-item {
-    min-width: 80px;
-  }
-
-  .stat-number {
-    font-size: 20px;
-  }
-
-  .stat-label {
-    font-size: 12px;
-  }
-
-  .hero-buttons {
-    flex-direction: column;
-    align-items: center;
-  }
-
-  .btn {
-    width: 200px;
-  }
-
-  /* 服务器地址卡片 */
-  .server-address-card { height: 750px; }
-}
-
-@media (max-width: 480px) {
-  .home-hero::before {
-    background: var(--surface);
-  }
-
-  .home-hero h1 {
-    font-size: 24px;
-  }
-
-  .hero-link-container {
-    margin-top: 0px;
-  }
-
-  .hero-image-play {
-    width: 80px;
-    height: 80px;
-  }
-
-  .hero-stats {
-    padding: 15px 0;
-  }
-
-  .hero-qq-qrcode img {
-    width: 100px;
-    height: 100px;
-  }
+  .faction-beta-btn { width: 200px; }
 }
 
 /* 步骤图标：跟随主题色（SVG fill 已改为 currentColor，此处提供颜色来源） */
@@ -2302,7 +1619,7 @@ export default {
 /* ═══════════════════════════════════════════════════════════════════════
    ASTRAL 视觉重做层 · 2026-12-22
    目标：从「朴素的 Minecraft 资料站」升级为「有质感的星际游戏社区官网」。
-   - 首屏：沉浸式深空主视觉（极光 + 网格 + 玻璃卡片），强对比、强记忆点
+   - 首屏：沉浸式深空主视觉（极光 + 网格 + 浮岛），强对比、强记忆点
    - 内容区：通透浅色底 + 大圆角卡片 + 细描边 + 分层阴影
    - 全部走主题令牌，浅色 / 深色双主题即时切换，不写死单一主题色
    - 全断点适配，窄屏无横向滚动
@@ -2315,7 +1632,9 @@ export default {
   --xq-glow: color-mix(in srgb, var(--brand) 45%, transparent);
   --xq-glow-strong: color-mix(in srgb, var(--brand) 65%, transparent);
   --xq-glass-line: rgba(255, 255, 255, 0.14);
-  --xq-glass-text: rgba(226, 232, 240, 0.72);
+  --xq-glass-text: rgba(226, 232, 240, 0.82);
+  --xq-muted: #cbd5e1;
+  --xq-mint: #81efd3;
   overflow-x: hidden;
 }
 [data-theme='dark'] .home-container {
@@ -2324,7 +1643,9 @@ export default {
   --xq-glow: color-mix(in srgb, var(--brand) 55%, transparent);
   --xq-glow-strong: color-mix(in srgb, var(--brand) 72%, transparent);
   --xq-glass-line: rgba(255, 255, 255, 0.12);
-  --xq-glass-text: rgba(203, 213, 225, 0.68);
+  --xq-glass-text: rgba(203, 213, 225, 0.82);
+  --xq-muted: #bfcde0;
+  --xq-mint: #6ee7c4;
 }
 
 /* ── 赛季横幅：胶囊化 + 渐变 ── */
@@ -2348,15 +1669,23 @@ export default {
   position: relative;
   isolation: isolate;
   overflow: hidden;
-  padding: 92px 0 72px;
+  --hero-highlight: color-mix(in srgb, var(--brand) 36%, var(--xq-mint));
+  --hero-violet: color-mix(in srgb, var(--accent-purple) 46%, white);
+  padding: clamp(32px, 6vh, 64px) 0 76px;
+  display: flex;
+  align-items: center;
   background: var(--xq-ink);
   color: #f8fafc;
+}
+/* 桌面首屏扣除导航与可关闭公告的高度，避免底部滚动提示只露出一半。 */
+@media (min-width: 921px) {
+  .home-hero { min-height: calc(100svh - 65px); }
+  body:has(.site-banner) .home-hero { min-height: calc(100svh - 65px - 42px); }
 }
 .home-hero::before {
   content: '';
   position: absolute;
   inset: 0;
-  /* 旧规则里有 width:50% / right:0，若不显式覆盖会在首屏正中留下一条竖边界 */
   width: 100%;
   height: 100%;
   z-index: -1;
@@ -2380,40 +1709,35 @@ export default {
   mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.7), transparent 88%);
 }
 .hero-content {
+  position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
   align-items: center;
-  gap: 60px;
-  width: min(1200px, 86%);
+  gap: clamp(40px, 5vw, 96px);
+  width: min(1320px, 88%);
+  padding-right: max(0px, 94px - 6vw);
   margin: 0 auto;
 }
-.hero-left,
-.hero-right {
-  max-width: none;
-}
+.hero-left { min-width: 0; overflow-wrap: anywhere; }
+.hero-right { justify-self: center; width: min(100%, 520px); }
 
-/* 徽章：玻璃药丸 + 呼吸绿点 */
+/* 版本标识与实时在线状态分开，避免离线时仍有绿灯。 */
 .hero-badge {
   display: inline-flex;
+  max-width: 100%;
   align-items: center;
   gap: 10px;
-  padding: 8px 16px 8px 13px;
-  margin-bottom: 26px;
+  padding: 8px 16px;
+  margin-bottom: 24px;
   border: 1px solid var(--xq-glass-line);
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.07);
-  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.2);
+  color: var(--xq-mint);
+  font-size: 13px;
+  font-weight: 600;
 }
-.hero-live-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: #34d399;
-  box-shadow: 0 0 0 4px rgba(52, 211, 153, 0.16), 0 0 12px #34d399;
-}
-.hero-icon { color: #6ee7b7; font-weight: 700; font-size: 13px; }
-.hero-badge-sep { width: 1px; height: 12px; background: rgba(255, 255, 255, 0.25); }
-.hero-badge-text { color: #cbd5e1; font-size: 13px; }
+.hero-badge-sep { width: 1px; height: 12px; background: var(--xq-glass-line); }
+.hero-badge-text { font-weight: 500; color: var(--xq-muted); }
 
 /* 标题 / 副标题 */
 .hero-title {
@@ -2439,6 +1763,12 @@ export default {
   color: var(--xq-glass-text);
   letter-spacing: -0.3px;
   margin: 0 0 28px;
+}
+
+/* 后台标记的高亮色在两套深空背景上都保持可读。 */
+.hero-subtitle, .hero-description {
+  --brand: var(--hero-highlight);
+  --accent-purple: var(--hero-violet);
 }
 
 /* 特性胶囊 */
@@ -2478,7 +1808,21 @@ export default {
 }
 
 /* 按钮 */
-.hero-buttons { gap: 14px; margin-bottom: 34px; }
+.hero-buttons { flex-wrap: wrap; align-items: center; gap: 14px; margin-bottom: 0; }
+.hero-buttons .btn { min-height: 44px; line-height: 1.5; }
+.hero-qq {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 8px;
+  color: var(--xq-muted);
+  font-size: 14px;
+  font-weight: 600;
+}
+.hero-qq:hover { color: var(--xq-mint); }
+.hero-qq .fa-arrow-up-right-from-square { font-size: 10px; }
 .btn {
   padding: 14px 28px;
   border-radius: 12px;
@@ -2509,44 +1853,12 @@ export default {
   transform: translateY(-3px);
 }
 
-/* 统计玻璃面板 */
-.hero-stats {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  align-items: center;
-  gap: 0;
-  padding: 22px 8px;
-  margin-bottom: 8px;
-  border: 1px solid var(--xq-glass-line);
-  border-radius: 16px;
-  background: rgba(255, 255, 255, 0.05);
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.22);
-}
-.stat-item { padding: 0 6px; }
-.stat-number {
-  font-family: var(--font-mono);
-  font-size: clamp(20px, 2.2vw, 30px);
-  font-weight: 800;
-  letter-spacing: -1px;
-  color: #fff;
-  text-shadow: 0 0 24px var(--xq-glow);
-}
-.stat-label { font-size: 12px; color: rgba(203, 213, 225, 0.62); letter-spacing: 0.3px; }
-/* 统计项改为 4 列网格：竖线改由 stat-item 的左边框承担，
-   避免 .stat-divider 作为独立元素占用网格单元导致折行。 */
-.stat-divider { display: none; }
-.stat-item ~ .stat-item { border-left: 1px solid rgba(255, 255, 255, 0.14); }
-.hero-stats-note {
-  margin: 12px 0 0;
-  font-size: 11px;
-  line-height: 1.5;
-  color: rgba(148, 163, 184, 0.58);
-}
 .hero-scroll-cue {
-  position: relative;
-  width: 24px;
-  height: 38px;
-  margin: 30px auto 0;
+  position: absolute;
+  bottom: 22px;
+  left: calc(50% - 11px);
+  width: 22px;
+  height: 34px;
   border: 1px solid rgba(255, 255, 255, 0.25);
   border-radius: 999px;
 }
@@ -2565,52 +1877,11 @@ export default {
   50% { opacity: 1; transform: translate(-50%, 10px); }
 }
 
-/* 右侧：QQ 胶囊 + 视频封面 */
-.hero-link-container { margin: 0 0 18px; }
-.hero-join-us {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: auto;
-  margin: 0 auto;
-  padding: 9px 20px;
-  border: 1px solid rgba(110, 231, 183, 0.35);
-  border-radius: 999px;
-  background: rgba(52, 211, 153, 0.1);
-  color: #a7f3d0;
-  font-size: 13px;
-  font-weight: 600;
-}
-.hero-join-us::before { display: none; }
-.hero-join-us:hover {
-  background: rgba(52, 211, 153, 0.18);
-  color: #d1fae5;
-  transform: translateY(-2px);
-}
-.hero-image-container {
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  border-radius: 20px;
-  box-shadow: 0 30px 70px rgba(0, 0, 0, 0.45), 0 0 0 6px rgba(255, 255, 255, 0.03);
-  margin-bottom: 0;
-}
-.hero-image,
-.hero-image-overlay { border-radius: 19px; }
-.hero-image-play {
-  width: 84px;
-  height: 84px;
-  background: rgba(255, 255, 255, 0.95);
-  color: #0f766e;
-  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.4);
-}
-.hero-image-play svg { width: 30px; height: 30px; }
-.hero-image-play:hover { transform: scale(1.08); background: #fff; }
-
 /* ── 内容区 ── */
 .home-content { background: var(--bg-page); padding: 12px 0 24px; }
 .faction-showcase,
 .why-choose-us,
-.join-us,
-.server-address { padding: 72px 0; margin: 0; }
+.join-us { padding: 72px 0; margin: 0; }
 .home-content-title {
   position: relative;
   font-size: clamp(28px, 3.2vw, 42px);
@@ -2782,51 +2053,42 @@ export default {
 }
 .home-resources { padding: 12px 20px 0; margin: 0 20px 40px; }
 .home-res-card { border-radius: 16px; }
-.server-address-text { font-family: var(--font-mono); }
-.server-address { padding-bottom: 80px; }
-.server-address-card {
-  border: 1px solid var(--border-soft);
-  border-radius: 18px;
-  background: var(--surface);
-  box-shadow: 0 14px 40px rgba(15, 23, 42, 0.08);
-}
 
-/* ── 响应式 ── */
-@media (max-width: 992px) {
+/* 窄屏先给操作和状态，再读长介绍；地址和按钮仍在首屏附近。 */
+@media (max-width: 1080px) {
+  .hero-buttons { gap: 10px; }
+  .hero-buttons .btn { padding: 12px 14px; min-width: 0; font-size: 14px; }
+  .hero-qq .fa-arrow-up-right-from-square { display: none; }
+  .hero-features { gap: 8px; }
+  .feature-tag { padding: 6px 10px; font-size: 12px; }
+}
+@media (max-width: 920px) {
   .hero-content {
-    grid-template-columns: 1fr;
-    gap: 44px;
-    width: min(680px, 90%);
+    grid-template-columns: minmax(0, 1fr);
+    width: min(640px, 90%);
+    padding-right: 0;
+    gap: 0;
     text-align: center;
+    justify-items: center;
   }
-  .hero-right { max-width: 560px; margin: 0 auto; }
-  .hero-features,
-  .hero-buttons,
-  .hero-stats { justify-content: center; }
-  .hero-description { margin-left: auto; margin-right: auto; }
+  .hero-left { display: contents; }
+  .hero-badge { margin-bottom: 14px; }
+  .hero-title { font-size: clamp(30px, 8.5vw, 50px); letter-spacing: -1px; margin-bottom: 12px; }
+  .hero-subtitle { font-size: clamp(16px, 4vw, 21px); margin-bottom: 16px; }
+  .hero-features, .hero-buttons { justify-content: center; }
+  .hero-features { gap: 6px; margin-bottom: 20px; }
+  .feature-tag { padding: 4px 10px; font-size: 12px; }
+  .hero-right { margin-top: 18px; }
+  .hero-description { order: 1; margin: 22px 0 0; font-size: 14px; text-align: left; }
   .hero-scroll-cue { display: none; }
 }
 @media (max-width: 768px) {
-  .home-hero { padding: 64px 0 56px; }
-  .hero-content { width: 90%; }
-  .hero-title { font-size: clamp(32px, 8vw, 44px); letter-spacing: -1px; }
-  .hero-subtitle { font-size: 17px; }
-  .hero-description { font-size: 14px; }
-  .hero-stats {
-    grid-template-columns: repeat(2, 1fr);
-    gap: 18px 0;
-    padding: 20px 8px;
-  }
-  .stat-divider { display: none; }
   .btn { padding: 12px 22px; font-size: 14px; }
-  .hero-buttons { flex-direction: column; align-items: center; }
-  .hero-buttons .btn { width: 100%; max-width: 300px; }
   .home-content-title { font-size: 28px; }
   .home-content-subtitle { font-size: 14px; margin-bottom: 32px; }
   .faction-showcase,
   .why-choose-us,
-  .join-us,
-  .server-address { padding: 56px 0; }
+  .join-us { padding: 56px 0; }
   .faction-poster-info { padding: 48px 18px 20px; }
   .faction-poster-name { font-size: 20px; }
   .wiki-landing { margin: 0 12px 32px; padding: 30px 18px; }
@@ -2847,15 +2109,58 @@ export default {
   .home-forum-post :deep(.post-stats) {
     gap: 10px;
   }
-}
 
+  /* 三个操作共用状态区的左右边界，主按钮留出图标宽度。 */
+  .hero-buttons {
+    display: grid;
+    grid-template-columns: 1.16fr 1fr 1fr;
+    width: min(100%, 520px);
+    gap: 8px;
+    align-items: stretch;
+  }
+  .hero-buttons .btn, .hero-qq {
+    min-width: 0;
+    padding: 10px 2px;
+    font-size: 14px;
+    line-height: 1.5;
+    border-radius: 12px;
+  }
+  .hero-buttons .btn-label, .hero-qq { gap: 5px; }
+  .hero-buttons .btn-primary {
+    color: var(--xq-ink);
+    background: linear-gradient(120deg, var(--xq-mint), var(--hero-highlight));
+    box-shadow: 0 6px 18px color-mix(in srgb, var(--xq-mint) 16%, transparent);
+  }
+  .hero-buttons .btn-secondary, .hero-qq {
+    background: color-mix(in srgb, var(--xq-glass-line) 50%, transparent);
+    border: 1px solid var(--xq-glass-line);
+    color: inherit;
+    font-weight: 600;
+  }
+}
 @media (max-width: 480px) {
-  .hero-badge { font-size: 11px; padding: 7px 12px; }
-  .hero-title { font-size: 30px; }
-  .hero-subtitle { font-size: 16px; }
-  .hero-description { font-size: 13px; }
-  .stat-number { font-size: 20px; }
-  .stat-label { font-size: 11px; }
+  .hero-badge { font-size: 12px; padding: 5px 12px; margin-bottom: 12px; }
+  .hero-title { margin-bottom: 10px; text-wrap: balance; }
+  .hero-subtitle { margin-bottom: 12px; text-wrap: balance; }
+  .hero-right { margin-top: 14px; }
+
+  /* 特性是说明文字，不与下方真正可点的按钮争夺注意力。 */
+  .hero-features { gap: 6px 14px; margin-bottom: 18px; }
+  .feature-tag, .feature-tag:hover {
+    gap: 5px;
+    padding: 0;
+    background: none;
+    border: 0;
+    box-shadow: none;
+    transform: none;
+    color: var(--xq-muted);
+  }
+  .feature-tag::before { width: 4px; height: 4px; background: var(--xq-mint); }
+  .hero-buttons { grid-template-columns: 1.35fr 1fr 1fr; }
+  .hero-buttons .btn-secondary i, .hero-qq i { display: none; }
+}
+@media (max-width: 360px) {
+  .hero-features { column-gap: 8px; }
 }
 </style>
 
@@ -2867,18 +2172,12 @@ export default {
    - 标题流光、按钮扫光与涟漪、状态呼吸灯
    - 无缝能量跑马灯
    - 卡片鼠标跟随光斑 + 3D 倾斜 + 扫光边框
-   - 全站滚动入场编排（v-reveal）与数字滚动
+   - 全站滚动入场编排（v-reveal）
    移动端自动降级：关闭体素/聚光/3D 倾斜，保留核心动效；
    prefers-reduced-motion 由 style.css 全局压停所有动画。
    ═══════════════════════════════════════════════════════════════════════ */
 
 /* ── 首屏装饰层 ── */
-.home-hero {
-  min-height: 92vh;
-  display: flex;
-  align-items: center;
-  padding: 88px 0 76px;
-}
 .hero-aurora {
   position: absolute;
   inset: 0;
@@ -3000,21 +2299,6 @@ export default {
   transition: transform 0.35s ease-out;
 }
 
-/* 呼吸状态灯 + 扩散涟漪 */
-.hero-live-dot { position: relative; }
-.hero-live-dot::after {
-  content: '';
-  position: absolute;
-  inset: -4px;
-  border-radius: 50%;
-  border: 1px solid #34d399;
-  animation: xq-radar 2.2s ease-out infinite;
-}
-@keyframes xq-radar {
-  0% { transform: scale(0.8); opacity: 0.85; }
-  100% { transform: scale(2.8); opacity: 0; }
-}
-
 /* 标题流光：背景缓慢平移 */
 .hero-title span {
   background-size: 220% auto;
@@ -3064,38 +2348,6 @@ export default {
   from { opacity: 0.7; box-shadow: 0 0 0 0 color-mix(in srgb, var(--brand) 55%, transparent); }
   to { opacity: 0; box-shadow: 0 0 0 22px transparent; }
 }
-
-/* 统计卡：流光描边 + 数字微发光 */
-.hero-stats {
-  position: relative;
-  border: 1px solid transparent;
-  background:
-    linear-gradient(rgba(10, 16, 32, 0.72), rgba(10, 16, 32, 0.72)) padding-box,
-    linear-gradient(90deg, var(--brand), #22d3ee, #a78bfa, var(--brand)) border-box;
-}
-.hero-stats::after {
-  content: '';
-  position: absolute;
-  inset: -1px;
-  border-radius: inherit;
-  pointer-events: none;
-  box-shadow: 0 0 26px var(--xq-glow);
-  animation: xq-panel-glow 8s ease-in-out infinite;
-}
-@keyframes xq-panel-glow {
-  0%, 100% { opacity: 0; }
-  50% { opacity: 1; }
-}
-
-/* 右侧宣传视频：呼吸光环 + 悬浮 */
-.hero-image {
-  animation: xq-float-card 6s ease-in-out infinite;
-}
-@keyframes xq-float-card {
-  0%, 100% { transform: translateY(0); }
-  50% { transform: translateY(-8px); }
-}
-.hero-image-container:hover .hero-image { animation-play-state: paused; }
 
 /* ── 卡片：鼠标跟随光斑 + 3D 倾斜 + 流光 ── */
 .tilt-card {
@@ -3215,7 +2467,6 @@ export default {
   box-shadow: 0 10px 30px color-mix(in srgb, var(--info) 26%, transparent),
     inset 0 1px 0 rgba(255, 255, 255, 0.28);
 }
-.home-hero { padding-top: 64px; }
 
 /* 2) 内容画布：去掉廉价泡泡壁纸，改干净冷调星光网格（浅/深各一套） */
 .home-content {
@@ -3236,8 +2487,7 @@ export default {
 /* 3) 节奏收紧：消除巨型空白，让页面有密度与层次 */
 .faction-showcase,
 .why-choose-us,
-.join-us,
-.server-address { padding: 56px 0; }
+.join-us { padding: 56px 0; }
 .faction-showcase { padding-top: 64px; }
 .home-content-subtitle { margin-bottom: 28px; }
 .home-content-title { margin-bottom: 10px; }
@@ -3247,12 +2497,8 @@ export default {
 .player-forum { padding: 48px 20px; }
 .home-resources { padding: 0 20px; margin-top: 0; }
 .wiki-landing { padding: 34px 28px 38px; margin-bottom: 40px; }
-.server-address { padding-bottom: 64px; }
 
 /* 4) 宽屏不散：内容最大宽度收敛，2547px 下依然饱满 */
-.hero-content { width: min(1360px, 88%); gap: clamp(40px, 5vw, 96px); }
-.hero-left { max-width: 660px; }
-.hero-right { max-width: 540px; }
 .faction-cards-wrap { position: relative; max-width: 1120px; margin: 0 auto; padding: 0 20px; }
 .faction-cards { max-width: none; padding: 0; gap: 28px; }
 .why-choose-us-content,
@@ -3351,12 +2597,10 @@ export default {
 @media (max-width: 768px) {
   .faction-banner-wrap { padding: 10px 0 8px; }
   .faction-banner { width: 100%; border-radius: 0; }
-  .home-hero { padding-top: 44px; }
-  .hero-content { width: 90%; }
+  .home-hero { padding-top: 24px; }
   .faction-showcase,
   .why-choose-us,
-  .join-us,
-  .server-address { padding: 44px 0; }
+  .join-us { padding: 44px 0; }
   .faction-vs { width: 44px; height: 44px; }
   .faction-vs span { font-size: 12px; }
   .player-forum-showcase { padding: 6px; border-radius: 14px; margin-top: 22px; }

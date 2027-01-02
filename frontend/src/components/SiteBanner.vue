@@ -2,7 +2,12 @@
   <div v-if="visible && !dismissed" class="site-banner" role="region" aria-label="站点公告横幅">
     <div class="site-banner-inner">
       <i class="fa-solid fa-bullhorn site-banner-icon" aria-hidden="true"></i>
-      <span class="site-banner-text">{{ cleanText }}</span>
+      <span class="site-banner-text">
+        <template v-for="(part, i) in cleanText.split(' · ')" :key="i">
+          <span v-if="i" class="site-banner-sep"> · </span>
+          <span class="site-banner-part">{{ part }}</span>
+        </template>
+      </span>
       <a
         v-if="config.linkUrl"
         :href="config.linkUrl"
@@ -178,14 +183,46 @@ export default {
 
 @media (max-width: 768px) {
   .site-banner {
-    padding: 9px 48px 9px 14px;
+    padding: 5px 48px 5px 16px;
     font-size: 12px;
+    min-height: 54px;
+  }
+  .site-banner-inner {
+    flex-wrap: nowrap;
+    gap: 10px;
+    text-align: left;
+  }
+  .site-banner-text {
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+  }
+  .site-banner-link {
+    flex-shrink: 0;
     min-height: 44px;
+    padding: 0;
+    border: 0;
+    background: none;
   }
   .site-banner-close {
-    right: 10px;
-    width: 30px;
-    height: 30px;
+    right: 2px;
+    width: 44px;
+    height: 44px;
+    background: none;
   }
+}
+
+@media (max-width: 520px) {
+  .site-banner-inner { width: 100%; justify-content: space-between; }
+  .site-banner-icon, .site-banner-sep { display: none; }
+  .site-banner-part { display: block; }
+  .site-banner-part:first-child { font-weight: 700; }
+}
+@media (max-width: 360px) {
+  .site-banner { padding-inline: 12px 44px; }
+  .site-banner-inner { gap: 6px; }
+  .site-banner-text { letter-spacing: normal; }
+  .site-banner-link { text-decoration: underline; text-underline-offset: 3px; }
+  .site-banner-link i { display: none; }
+  .site-banner-close { right: 0; }
 }
 </style>
