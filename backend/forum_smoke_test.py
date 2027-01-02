@@ -91,6 +91,17 @@ def main() -> int:
         bob = login("bob@test.com", "bob12345")
 
         print("\n[1] 种子数据与公开只读")
+        summary_probe = fm._build_summary(
+            "# 更新说明\n\n"
+            "| 提交 | 内容 |\n| --- | --- |\n"
+            "| `abc` | **修复** [详情](https://example.com) |\n\n"
+            "> 只保留可读文字"
+        )
+        check(
+            "摘要清理表格与 Markdown 标记",
+            summary_probe == "更新说明 提交 内容 修复 详情 只保留可读文字",
+            summary_probe,
+        )
         cats = client.get("/api/forum/categories").json()["data"]
         check("8 个预置板块", len(cats) == 8, str(len(cats)))
         check("前两个是系统板块", [c["code"] for c in cats[:2]] == ["home", "recommend"])

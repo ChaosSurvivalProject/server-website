@@ -207,12 +207,23 @@ PUBLIC_CONFIG_KEYS = (
 
 _CODE_RE = re.compile(r"^[a-z][a-z0-9_-]{1,30}$")
 _COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
-_MD_IMAGE_RE = re.compile(r"!\[[^\]]*\]\(\s*([^)\s]+)")
+_MD_IMAGE_RE = re.compile(r"!\[[^\]]*\]\(\s*([^)\s]+)[^)]*\)")
 _CODE_FENCE_RE = re.compile(r"```[\s\S]*?```|~~~[\s\S]*?~~~", re.MULTILINE)
 _INLINE_CODE_RE = re.compile(r"`[^`]*`")
 _HEADING_RE = re.compile(r"^\s{0,3}#{1,6}\s*", re.MULTILINE)
 _MD_LINK_RE = re.compile(r"\[([^\]]*)\]\([^)]*\)")
-_MD_EMPHASIS_RE = re.compile(r"[*_~`>]+")
+_MD_REFERENCE_LINK_RE = re.compile(r"\[([^\]]+)\]\[[^\]]*\]")
+_MD_REFERENCE_DEF_RE = re.compile(r"^\s*\[[^\]]+\]:\s+\S+.*$", re.MULTILINE)
+_MD_AUTOLINK_RE = re.compile(r"<https?://[^>]+>", re.IGNORECASE)
+_MD_HTML_TAG_RE = re.compile(r"<[^>\n]+>")
+_MD_LIST_RE = re.compile(r"^\s{0,3}(?:[-+*]|\d+[.)])\s+(?:\[[ xX]\]\s+)?", re.MULTILINE)
+_MD_BLOCKQUOTE_RE = re.compile(r"^\s{0,3}>\s?", re.MULTILINE)
+_MD_HRULE_RE = re.compile(r"^\s*(?:[-*_]\s*){3,}$", re.MULTILINE)
+_MD_TABLE_SEPARATOR_RE = re.compile(
+    r"^\s*\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?\s*$", re.MULTILINE
+)
+_MD_EMPHASIS_RE = re.compile(r"(?<!\\)[*_~`>]+")
+_MD_ESCAPE_RE = re.compile(r"\\([\\`*_\[\]{}()#+.!>|~-])")
 
 
 # ── 基础工具 ──────────────────────────────────────────────────────
@@ -263,18 +274,30 @@ def _like_escape(term: str) -> str:
 
 
 def _build_summary(content: str) -> str:
-    """从 Markdown 正文自动截取摘要（PRD §8-D2，摘要不由用户填写）。
+    """从 Markdown 正文生成可读的纯文本摘要（PRD §8-D2）。
 
-    依次剔除代码围栏、行内代码、图片、标题符号、链接语法与强调符号，
-    压掉空白后取前 100 字；空正文兜底为空串。
+    摘要不是正文的 Markdown 预览：剔除代码、图片、HTML 标签和链接地址，
+    同时去掉标题/列表/引用/表格等 Markdown 语法，只保留读者能直接阅读的文字。
+    这样摘要既适合卡片展示，也不会把 Markdown 标记带进标题+摘要搜索。
     """
     text = content or ""
     text = _CODE_FENCE_RE.sub(" ", text)
+    text = _MD_REFERENCE_DEF_RE.sub(" ", text)
     text = _INLINE_CODE_RE.sub(" ", text)
     text = _MD_IMAGE_RE.sub(" ", text)
     text = _MD_LINK_RE.sub(r"\1", text)
+    text = _MD_REFERENCE_LINK_RE.sub(r"\1", text)
+    text = _MD_AUTOLINK_RE.sub(lambda m: m.group(0)[1:-1], text)
+    text = _MD_HTML_TAG_RE.sub(" ", text)
+    text = _MD_TABLE_SEPARATOR_RE.sub(" ", text)
+    text = _MD_HRULE_RE.sub(" ", text)
     text = _HEADING_RE.sub("", text)
+    text = _MD_LIST_RE.sub("", text)
+    text = _MD_BLOCKQUOTE_RE.sub("", text)
     text = _MD_EMPHASIS_RE.sub("", text)
+    text = _MD_ESCAPE_RE.sub(r"\1", text)
+    # 表格单元格分隔符是布局语法，不是摘要内容；换成空格避免出现一串竖线。
+    text = text.replace("|", " ")
     text = re.sub(r"\s+", " ", text).strip()
     return text[:SUMMARY_LEN]
 

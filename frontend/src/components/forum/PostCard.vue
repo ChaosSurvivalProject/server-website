@@ -33,7 +33,7 @@
 
       <h3 class="post-title">{{ post.title }}</h3>
 
-      <p v-if="post.summary" class="post-sum">{{ post.summary }}</p>
+      <p v-if="summaryText" class="post-sum">{{ summaryText }}</p>
 
       <div class="post-foot">
         <div class="post-author">
@@ -78,7 +78,12 @@
 <script>
 import defaultAvatar from "../../assets/images/avatar-default.svg";
 import UserBadge from "./UserBadge.vue";
-import { formatCount, formatFullDateTime, formatDate } from "../../utils/forumFormat.js";
+import {
+  formatCount,
+  formatFullDateTime,
+  formatDate,
+  formatForumSummary,
+} from "../../utils/forumFormat.js";
 import { getStatusMeta } from "../../utils/forumBadges.js";
 
 export default {
@@ -108,6 +113,9 @@ export default {
     },
     statusMeta() {
       return getStatusMeta(this.post.status);
+    },
+    summaryText() {
+      return formatForumSummary(this.post.summary);
     },
     hasTagRow() {
       return (

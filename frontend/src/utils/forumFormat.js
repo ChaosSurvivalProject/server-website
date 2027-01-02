@@ -138,3 +138,43 @@ export function firstImageOf(content) {
   const m = /!\[[^\]]*\]\(\s*([^)\s]+)/.exec(content || "");
   return m ? m[1] : "";
 }
+
+/**
+ * 清理论坛卡片摘要里的 Markdown 残留。
+ *
+ * 摘要通常由后端生成，但旧文章可能保存过较早版本的摘要，或正文里包含
+ * 表格、引用、任务列表等复杂语法。卡片只需要纯文本，不应把 `|`、`**`、
+ * 链接地址等源码标记直接展示给读者；这里作为展示层的兼容兜底，且仍通过
+ * Vue 文本插值输出，不引入 v-html。
+ *
+ * @param {string} summary
+ * @returns {string}
+ */
+export function formatForumSummary(summary) {
+  let text = String(summary ?? "");
+  if (!text) return "";
+
+  text = text
+    .replace(/```[\s\S]*?```|~~~[\s\S]*?~~~/g, " ")
+    .replace(/^\s*\[[^\]]+\]:\s+\S+.*$/gm, " ")
+    .replace(/`[^`]*`/g, " ")
+    .replace(/!\[[^\]]*\]\(\s*[^)\s]+[^)]*\)/g, " ")
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\[([^\]]+)\]\[[^\]]*\]/g, "$1")
+    .replace(/<https?:\/\/[^>]+>/gi, (value) => value.slice(1, -1))
+    .replace(/<[^>\n]+>/g, " ")
+    .replace(/^\s*\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?\s*$/gm, " ")
+    // 后端旧摘要已经压成单行时，表头分隔线也要清掉。
+    .replace(/\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?/g, " ")
+    .replace(/^\s*(?:[-*_]\s*){3,}$/gm, " ")
+    .replace(/^\s{0,3}#{1,6}\s*/gm, "")
+    .replace(/^\s{0,3}(?:[-+*]|\d+[.)])\s+(?:\[[ xX]\]\s+)?/gm, "")
+    .replace(/^\s{0,3}>\s?/gm, "")
+    .replace(/(?<!\\)[*_~`>]+/g, "")
+    .replace(/\\([\\`*_\[\]{}()#+.!>|~-])/g, "$1")
+    .replace(/\|/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  return text;
+}
